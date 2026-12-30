@@ -12,7 +12,9 @@
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:migrate:dev": "prisma migrate dev"
+    "db:migrate:dev": "prisma migrate dev",
+    "db:local": "node scripts/pg-dev.mjs",
+    "test:pg": "node scripts/pg-dev.mjs --temp -- vitest run src/lib/server/prismaRepo.pg.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -30,6 +32,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.7.1",
+    "embedded-postgres": "^19.0.0-beta.20",
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.31",
     "jsdom": "^31.3.0",
