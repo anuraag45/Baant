@@ -273,6 +273,29 @@ describe('triggers from sync', () => {
     expect(await deps.repo.listPushSubscriptions('h1')).toHaveLength(2);
   });
 
+  it('does not make the sync wait for the push services when it can defer the sending', async () => {
+    const riya = await riyaId();
+    await subscribeBoth();
+    const tasks: (() => Promise<void>)[] = [];
+    const later: Deps = { ...deps, defer: (task) => void tasks.push(task) };
+    const reply = await handleSync(bearer(a), { records: records({ expenses: [split('e1', 40_000, riya)] }) }, later);
+    expect(reply.status).toBe(200);
+    expect(sent).toHaveLength(0);
+    expect(tasks).toHaveLength(1);
+    await tasks[0]!();
+    expect(sent.map((s) => s.target.endpoint)).toEqual([ENDPOINT_B]);
+  });
+
+  it('a failing deferred send throws nowhere', async () => {
+    const riya = await riyaId();
+    await subscribeBoth();
+    const tasks: (() => Promise<void>)[] = [];
+    const later: Deps = { ...deps, defer: (task) => void tasks.push(task) };
+    failWith[ENDPOINT_B] = 503;
+    await handleSync(bearer(a), { records: records({ expenses: [split('e1', 40_000, riya)] }) }, later);
+    await expect(tasks[0]!()).resolves.toBeUndefined();
+  });
+
   it('does nothing and never reads subscriptions when push is not configured', async () => {
     const riya = await riyaId();
     await subscribeBoth();

@@ -43,6 +43,11 @@ export type Deps = {
   origin?: string;
   /** Web push transport and public key. Missing when VAPID keys are not set: push is then a no-op. */
   push?: PushDeps | null;
+  /**
+   * Runs work after the reply has gone out (Next's `after`). Used for push notifications so a slow
+   * push service never holds up a sync. Without it the work is awaited in the request.
+   */
+  defer?: (task: () => Promise<void>) => void;
   /** Shared secret for the reminder job. Missing means the job refuses every call. */
   cronSecret?: string | null;
 };
@@ -406,17 +411,25 @@ export function handleSync(authHeader: string | null, body: unknown, deps: Deps)
       }
       await deps.repo.upsertRecords(device.householdId, pushed, now);
       if (deps.push) {
-        try {
-          await notifyPushed({
-            repo: deps.repo,
-            transport: deps.push.transport,
-            householdId: device.householdId,
-            actor: { deviceId: device.id, memberId: device.memberId },
-            before: current.records,
-            pushed,
-          });
-        } catch {
-          // A failed notification must never fail the sync that triggered it.
+        const { transport } = deps.push;
+        const notify = async () => {
+          try {
+            await notifyPushed({
+              repo: deps.repo,
+              transport,
+              householdId: device.householdId,
+              actor: { deviceId: device.id, memberId: device.memberId },
+              before: current.records,
+              pushed,
+            });
+          } catch {
+            // A failed notification must never fail the sync that triggered it.
+          }
+        };
+        if (deps.defer) {
+          deps.defer(notify);
+        } else {
+          await notify();
         }
       }
       if (pushed.members.some((m) => m.deletedAt !== undefined)) {

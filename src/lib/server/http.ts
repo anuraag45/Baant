@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import { getRepo } from './index';
 import { pushFromEnv } from './push';
 import { clientIpFrom } from './ip';
@@ -15,6 +16,7 @@ export async function depsFor(request: Request): Promise<Deps> {
     ip: clientIpFrom(request),
     origin,
     push: pushFromEnv(),
+    defer: (task) => after(task),
     cronSecret: process.env.CRON_SECRET?.trim() || null,
   };
 }
