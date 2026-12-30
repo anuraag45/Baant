@@ -4,8 +4,7 @@ import path from 'node:path';
 
 /** Cost guard for Gemini: content-hash cache, rate limits and input caps. */
 
-export const MAX_TEXT_CHARS = 2000;
-export const MAX_IMAGE_BASE64_CHARS = 1_572_864;
+export { MAX_IMAGE_BASE64_CHARS, MAX_TEXT_CHARS } from './limits';
 
 export function hashKey(task: string, ...parts: string[]): string {
   const hash = createHash('sha256');

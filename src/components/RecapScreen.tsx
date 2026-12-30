@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
-import { CATEGORY_META } from '@/lib/categories';
+import { useEffect, useState } from 'react';
+import { friendlyRecap } from '@/lib/ai/client';
+import { CATEGORY_META, categoryLabel } from '@/lib/categories';
 import { addMonthsAnchored, financialYear } from '@/lib/core/dates';
 import { formatCompact, formatMoney } from '@/lib/core/money';
-import { liveExpenses, monthSummary } from '@/lib/ledger/selectors';
+import { liveExpenses, monthSummary, type MonthSummary } from '@/lib/ledger/selectors';
 import { recapSentences } from '@/lib/recap';
 import { Icon } from './Icon';
 import { useLedger } from './LedgerProvider';
@@ -17,6 +18,84 @@ const MONTH_FORMAT = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'nu
 function monthTitle(month: string): string {
   const [y = 0, m = 1] = month.split('-').map(Number);
   return MONTH_FORMAT.format(new Date(y, m - 1, 1));
+}
+
+/** Local sentences right away. A button asks Gemini for friendlier words, and the answer is remembered. */
+function RecapProse({ householdId, month, summary }: { householdId: string; month: string; summary: MonthSummary }) {
+  const local = recapSentences(summary);
+  const storageKey = `baant:recap:${householdId}:${month}:${summary.totalPaise}`;
+  const [friendly, setFriendly] = useState<string | null>(null);
+  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    try {
+      setFriendly(localStorage.getItem(storageKey));
+    } catch {
+      setFriendly(null);
+    }
+    setState('idle');
+    setMessage('');
+  }, [storageKey]);
+
+  const ask = async () => {
+    setState('loading');
+    const result = await friendlyRecap({
+      householdId,
+      month,
+      total: formatMoney(summary.totalPaise),
+      totalPaise: summary.totalPaise,
+      categories: summary.byCategory.map((c) => ({
+        label: categoryLabel(c.categoryId),
+        amount: formatMoney(c.paise),
+        changePct: c.changePct,
+      })),
+      changePct: summary.changePct,
+      facts: local,
+    });
+    if (result.ok) {
+      setFriendly(result.data.text);
+      setState('idle');
+      try {
+        localStorage.setItem(storageKey, result.data.text);
+      } catch {
+        // Remembering the text is optional.
+      }
+    } else {
+      setState('failed');
+      setMessage(
+        result.reason === 'quota'
+          ? 'Smart wording is resting, so here is the plain version.'
+          : 'Could not reword this just now. The plain version is below.',
+      );
+    }
+  };
+
+  return (
+    <div className="mt-4 space-y-1" aria-live="polite">
+      {state === 'loading' ? (
+        <div role="status" className="space-y-2">
+          <div className="skeleton h-5 w-full" />
+          <div className="skeleton h-5 w-4/5" />
+          <span className="sr-only">Finding friendlier words</span>
+        </div>
+      ) : friendly ? (
+        <p className="text-lg font-medium">{friendly}</p>
+      ) : (
+        local.map((line) => (
+          <p key={line} className="text-lg font-medium">
+            {line}
+          </p>
+        ))
+      )}
+      {state === 'failed' && <p className="text-sm text-muted">{message}</p>}
+      {!friendly && state !== 'loading' && (
+        <button type="button" className="btn-text mt-2" onClick={() => void ask()}>
+          Say it in friendlier words
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function RecapScreen() {
@@ -82,13 +161,7 @@ export function RecapScreen() {
               The household spent
             </h2>
             <p className="num mt-1 font-display text-5xl font-semibold">{formatCompact(summary.totalPaise)}</p>
-            <div className="mt-4 space-y-1">
-              {recapSentences(summary).map((line) => (
-                <p key={line} className="text-lg font-medium">
-                  {line}
-                </p>
-              ))}
-            </div>
+            <RecapProse householdId={household.id} month={month} summary={summary} />
           </section>
 
           <section className="mt-6" aria-labelledby="where-heading">

@@ -14,8 +14,11 @@ import { formatMoney } from '@/lib/core/money';
 import { splitByShares, splitEvenly } from '@/lib/core/splits';
 import { addExpense, editExpense } from '@/lib/ledger/actions';
 import { CATEGORY_IDS, type CategoryId, type Expense, type SplitSpec } from '@/lib/ledger/model';
+import { resolveDraft } from '@/lib/ai/draft';
+import type { ParsedDraft } from '@/lib/ai/types';
 import { Icon } from './Icon';
 import { useLedger } from './LedgerProvider';
+import { PasteScan } from './PasteScan';
 import { personName } from './people';
 
 export const DRAFT_KEY = 'baant:add-draft';
@@ -105,6 +108,7 @@ export function ExpenseComposer({
     () => form.mode !== 'equal' || form.date !== today || Boolean(expense),
   );
   const [error, setError] = useState('');
+  const [fromAi, setFromAi] = useState(false);
   const categoryRef = useRef<HTMLSelectElement>(null);
 
   const update = (change: Partial<Form>) => {
@@ -215,6 +219,65 @@ export function ExpenseComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paise, form.mode, form.splitIds, form.weights, form.exacts, memberIds, members, meId]);
 
+  const people = useMemo(() => members.map((m) => ({ id: m.id, name: m.name })), [members]);
+
+  /** Fills the form from a parsed draft so the person can adjust it and save. */
+  const editDraft = (draft: ParsedDraft) => {
+    const r = resolveDraft(draft, people, meId, today);
+    setFromAi(true);
+    setError('');
+    setForm((f) => ({
+      ...f,
+      amount: paiseToAmountText(r.amountPaise),
+      note: r.note,
+      categoryId: r.categoryId,
+      categoryTouched: true,
+      paidBy: r.paidBy,
+      splitIds: r.splitIds,
+      mode: 'equal',
+      date: r.date,
+    }));
+    if (r.date !== today) {
+      setDetailsOpen(true);
+    }
+  };
+
+  /** One-tap confirm of a parsed draft. */
+  const addDraft = (draft: ParsedDraft, last: boolean): boolean => {
+    if (!household) {
+      return false;
+    }
+    const r = resolveDraft(draft, people, meId, today);
+    try {
+      commit(
+        (s) =>
+          addExpense(s, {
+            householdId: household.id,
+            date: r.date,
+            note: r.note,
+            amountPaise: r.amountPaise,
+            paidBy: r.paidBy,
+            split: { mode: 'equal', memberIds: r.splitIds },
+            categoryId: r.categoryId,
+            source: 'ai',
+          }).state,
+        `Added ${formatMoney(r.amountPaise)} for ${r.note || CATEGORY_META[r.categoryId].label}.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save that.');
+      return false;
+    }
+    if (last) {
+      try {
+        sessionStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // Nothing to clear.
+      }
+      onDone();
+    }
+    return true;
+  };
+
   const toggleSplit = (id: string) =>
     update({
       splitIds: form.splitIds.includes(id) ? form.splitIds.filter((x) => x !== id) : [...form.splitIds, id],
@@ -252,6 +315,7 @@ export function ExpenseComposer({
               paidBy: form.paidBy,
               split,
               categoryId: effectiveCategory,
+              source: fromAi ? 'ai' : 'manual',
             }).state,
           `Added ${formatMoney(paise)} for ${label}.`,
         );
@@ -272,7 +336,10 @@ export function ExpenseComposer({
   return (
     <div className="flex min-h-[calc(100dvh-4rem)] flex-col gap-5">
       <div>
-        <p className="text-sm font-semibold text-muted">{expense ? 'Edit amount' : 'How much?'}</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-muted">{expense ? 'Edit amount' : 'How much?'}</p>
+          {!expense && <PasteScan onEdit={editDraft} onAdd={addDraft} />}
+        </div>
         <p className="num mt-1 flex items-baseline gap-2 font-display text-6xl font-semibold leading-none tracking-tight">
           <span className="sr-only">Amount in rupees:</span>
           <span aria-hidden="true" className="text-3xl text-accent-ink">
