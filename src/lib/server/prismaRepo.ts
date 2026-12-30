@@ -202,9 +202,12 @@ export class PrismaRepo implements LedgerRepo {
       }
 
       if ('memberId' in input.claim) {
-        // A move signs the old phone out. Without a move, the only phone left on this person is an
-        // expired one, which the new phone replaces.
-        await tx.device.deleteMany({ where: { householdId, memberId } });
+        // A move signs the old phone out. Without a move, only an expired phone may be left on this
+        // person, and the new phone replaces it. Never delete a live phone here: that would let a
+        // concurrent claim wipe out the winner instead of failing on the unique constraint.
+        await tx.device.deleteMany({
+          where: moving ? { householdId, memberId } : { householdId, memberId, expiresAt: { lte: input.now } },
+        });
       }
       await tx.device.create({
         data: {

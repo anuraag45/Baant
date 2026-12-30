@@ -249,7 +249,9 @@ export class FileRepo implements LedgerRepo {
       invite.usedCount += 1;
       // A move signs the old phone out. Without a move, the only phone left on this person is an
       // expired one, which the new phone replaces.
-      db.devices = db.devices.filter((d) => !(d.householdId === house.id && d.memberId === memberId));
+      db.devices = db.devices.filter(
+        (d) => !(d.householdId === house.id && d.memberId === memberId && (moving || isExpired(d, input.now))),
+      );
       const alive = new Set(db.devices.map((d) => d.id));
       db.push = (db.push ?? []).filter((p) => alive.has(p.deviceId));
       db.devices.push({
