@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityScreen } from '@/components/ActivityScreen';
 import { ExpenseComposer } from '@/components/ExpenseComposer';
 import { HomeScreen } from '@/components/HomeScreen';
+import { PersonScreen } from '@/components/PersonScreen';
+import { addSettlement } from '@/lib/ledger/actions';
 import { getState } from '@/lib/ledger/store';
-import { renderInLedger, resetStore, seedFlat, spend } from '@/test/helpers';
+import { renderInLedger, resetStore, seedFlat, spend, TODAY } from '@/test/helpers';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -185,5 +187,56 @@ describe('Settle everything plan', () => {
     seedFlat();
     renderInLedger(<HomeScreen />);
     expect(screen.queryByText(/settle everything/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('Payments history', () => {
+  it('filters to payments only and a person, and delete has Undo', () => {
+    const flat = seedFlat((s, f) => {
+      const withSpend = spend(s, f, 400, f.me, 'Veggies');
+      return addSettlement(withSpend, {
+        householdId: f.householdId,
+        from: f.riya,
+        to: f.me,
+        paise: 10000,
+        date: TODAY,
+        method: 'upi',
+      }).state;
+    });
+    renderInLedger(<ActivityScreen />);
+    expect(screen.getByText('Veggies')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Payments' }));
+    expect(screen.queryByText('Veggies')).not.toBeInTheDocument();
+    expect(screen.getByText(/Riya paid/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter by person'), { target: { value: flat.arjun } });
+    expect(screen.getByText('Nothing matches that.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter by person'), { target: { value: flat.riya } });
+    fireEvent.click(screen.getByRole('button', { name: /delete/i }));
+    expect(getState().settlements[0]!.deletedAt).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+    expect(getState().settlements[0]!.deletedAt).toBeUndefined();
+  });
+});
+
+describe('Person summary', () => {
+  it('shows the balance, category mix and running list for one person', () => {
+    const flat = seedFlat((s, f) => spend(s, f, 400, f.me, 'Veggies'));
+    renderInLedger(<PersonScreen memberId={flat.riya} />);
+    expect(screen.getByTestId('pair-balance')).toHaveTextContent('Riya owes you ₹100');
+    expect(screen.getByText('Between you and Riya')).toBeInTheDocument();
+    expect(screen.getByText('Veggies')).toBeInTheDocument();
+    expect(screen.getByText('Groceries')).toBeInTheDocument();
+  });
+
+  it('is reachable from the Home row', () => {
+    const flat = seedFlat((s, f) => spend(s, f, 400, f.me));
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByRole('link', { name: /^Riya.*owes you/ })).toHaveAttribute('href', `/people/${flat.riya}`);
+  });
+
+  it('says so for an unknown person', () => {
+    seedFlat();
+    renderInLedger(<PersonScreen memberId="nobody" />);
+    expect(screen.getByText('Could not find that person')).toBeInTheDocument();
   });
 });

@@ -33,6 +33,7 @@ export function ActivityScreen() {
   const [query, setQuery] = useState('');
   const [person, setPerson] = useState('');
   const [category, setCategory] = useState<'' | CategoryId>('');
+  const [kind, setKind] = useState<'all' | 'expense' | 'settlement'>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
 
@@ -48,6 +49,9 @@ export function ActivityScreen() {
   const q = query.trim().toLowerCase();
 
   const visible = feed.filter((item) => {
+    if (kind !== 'all' && item.type !== kind) {
+      return false;
+    }
     if (item.type === 'expense') {
       const e = item.expense;
       if (category && e.categoryId !== category) {
@@ -80,7 +84,7 @@ export function ActivityScreen() {
 
   const opened = feed.find((i) => i.id === openId) ?? null;
   const deleted = recentlyDeleted(state, household.id, new Date().toISOString());
-  const filtering = q !== '' || person !== '' || category !== '';
+  const filtering = q !== '' || person !== '' || category !== '' || kind !== 'all';
   const close = () => {
     setOpenId(null);
     setEditing(false);
@@ -135,6 +139,25 @@ export function ActivityScreen() {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
+            <div role="group" aria-label="Show" className="flex gap-2">
+              {(
+                [
+                  ['all', 'All'],
+                  ['expense', 'Expenses'],
+                  ['settlement', 'Payments'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="chip flex-1 justify-center"
+                  aria-pressed={kind === id}
+                  onClick={() => setKind(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="flex gap-2">
               <label className="flex-1">
                 <span className="sr-only">Filter by person</span>
@@ -180,6 +203,7 @@ export function ActivityScreen() {
                       setQuery('');
                       setPerson('');
                       setCategory('');
+                      setKind('all');
                     }}
                   >
                     Clear filters

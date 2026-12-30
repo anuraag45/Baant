@@ -21,7 +21,9 @@ import {
   monthSummary,
   myBalanceSummary,
   netBalances,
+  pairLedger,
   perPersonBalance,
+  personSummary,
   recentlyDeleted,
   suggestedTransfers,
 } from './selectors';
@@ -425,5 +427,43 @@ describe('suggestedTransfers uses the minimal plan', () => {
     const nets = netBalances(state, 'hh');
     expect(simplifyTransfers(nets)).toHaveLength(4);
     expect(suggestedTransfers(state, 'hh')).toHaveLength(3);
+  });
+});
+
+describe('person summary and pair ledger', () => {
+  function seeded() {
+    const f = flat();
+    let state = f.state;
+    const spend = (paidBy: string, amountPaise: number, categoryId: 'food' | 'rent', date: string, note: string) => {
+      state = addExpense(
+        state,
+        { householdId: f.hh, date, note, amountPaise, paidBy, split: { mode: 'equal', memberIds: [] }, categoryId },
+        { now: NOW },
+      ).state;
+    };
+    spend(f.me, 30000, 'food', '2025-03-01', 'Dinner');
+    spend(f.riya, 9000, 'rent', '2025-03-02', 'Rent bit');
+    state = addSettlement(state, { householdId: f.hh, from: f.riya, to: f.me, paise: 5000, date: '2025-03-03', method: 'upi' }, { now: NOW }).state;
+    return { f, state };
+  }
+
+  it('totals what a person paid, their share and category mix', () => {
+    const { f, state } = seeded();
+    const s = personSummary(state, f.hh, f.riya);
+    expect(s.paidPaise).toBe(9000);
+    expect(s.sharePaise).toBe(13000);
+    expect(s.byCategory).toEqual([
+      { categoryId: 'food', paise: 10000, pct: 77 },
+      { categoryId: 'rent', paise: 3000, pct: 23 },
+    ]);
+    expect(s.netPaise).toBe(netBalances(state, f.hh)[f.riya]);
+  });
+
+  it('keeps a running balance that ends at the direct balance', () => {
+    const { f, state } = seeded();
+    const rows = pairLedger(state, f.hh, f.me, f.riya);
+    expect(rows.map((r) => r.runningPaise)).toEqual([10000, 7000, 2000]);
+    const direct = perPersonBalance(state, f.hh, f.me).find((p) => p.memberId === f.riya)!.paise;
+    expect(rows.at(-1)!.runningPaise).toBe(direct);
   });
 });

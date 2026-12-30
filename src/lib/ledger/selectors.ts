@@ -221,3 +221,89 @@ export function dueSoon(
     .filter((item) => item.daysUntil <= withinDays)
     .sort((a, b) => a.daysUntil - b.daysUntil || a.recurring.id.localeCompare(b.recurring.id));
 }
+
+export type PersonSummary = {
+  memberId: string;
+  /** Total of expenses this person paid for. */
+  paidPaise: number;
+  /** Total of this person's shares across expenses. */
+  sharePaise: number;
+  /** Net across the whole household. Positive = is owed. */
+  netPaise: number;
+  /** This person's shares by category, biggest first, with percent of their total. */
+  byCategory: { categoryId: CategoryId; paise: number; pct: number }[];
+};
+
+export function personSummary(state: LedgerState, householdId: string, memberId: string): PersonSummary {
+  let paidPaise = 0;
+  let sharePaise = 0;
+  const cats = new Map<CategoryId, number>();
+  for (const e of liveExpenses(state, householdId)) {
+    if (e.paidBy === memberId) {
+      paidPaise += e.amountPaise;
+    }
+    for (const s of e.shares) {
+      if (s.memberId === memberId && s.paise > 0) {
+        sharePaise += s.paise;
+        cats.set(e.categoryId, (cats.get(e.categoryId) ?? 0) + s.paise);
+      }
+    }
+  }
+  const byCategory = [...cats.entries()]
+    .map(([categoryId, paise]) => ({ categoryId, paise, pct: Math.round((paise / sharePaise) * 100) }))
+    .sort((a, b) => b.paise - a.paise || a.categoryId.localeCompare(b.categoryId));
+  return {
+    memberId,
+    paidPaise,
+    sharePaise,
+    netPaise: netBalances(state, householdId)[memberId] ?? 0,
+    byCategory,
+  };
+}
+
+export type PairEntry = {
+  id: string;
+  type: 'expense' | 'settlement';
+  date: string;
+  label: string;
+  /** Change in what they owe me. Positive = they owe me more. */
+  deltaPaise: number;
+  /** What they owe me after this entry. Positive = they owe me. */
+  runningPaise: number;
+};
+
+/** Everything between two people, oldest first, with the balance after each line. */
+export function pairLedger(
+  state: LedgerState,
+  householdId: string,
+  meId: string,
+  otherId: string,
+): PairEntry[] {
+  const raw: { id: string; type: 'expense' | 'settlement'; date: string; sortKey: string; label: string; delta: number }[] = [];
+  for (const e of liveExpenses(state, householdId)) {
+    const mine = e.shares.find((s) => s.memberId === meId)?.paise ?? 0;
+    const theirs = e.shares.find((s) => s.memberId === otherId)?.paise ?? 0;
+    let delta = 0;
+    if (e.paidBy === meId) {
+      delta = theirs;
+    } else if (e.paidBy === otherId) {
+      delta = -mine;
+    }
+    if (delta !== 0) {
+      raw.push({ id: e.id, type: 'expense', date: e.date, sortKey: e.createdAt, label: e.note || 'Expense', delta });
+    }
+  }
+  for (const s of liveSettlements(state, householdId)) {
+    if (s.from === meId && s.to === otherId) {
+      raw.push({ id: s.id, type: 'settlement', date: s.date, sortKey: s.createdAt, label: 'You paid', delta: s.paise });
+    } else if (s.from === otherId && s.to === meId) {
+      raw.push({ id: s.id, type: 'settlement', date: s.date, sortKey: s.createdAt, label: 'They paid you', delta: -s.paise });
+    }
+  }
+  raw.sort((a, b) => a.date.localeCompare(b.date) || a.sortKey.localeCompare(b.sortKey) || a.id.localeCompare(b.id));
+  let running = 0;
+  return raw.map((r) => {
+    running += r.delta;
+    return { id: r.id, type: r.type, date: r.date, label: r.label, deltaPaise: r.delta, runningPaise: running };
+  });
+}

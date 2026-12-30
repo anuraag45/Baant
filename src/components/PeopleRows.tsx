@@ -5,6 +5,7 @@ import { upiLink } from '@/lib/core/links';
 import type { Member } from '@/lib/ledger/model';
 import { nudgeHref, nudgeMessage } from '@/lib/messages';
 import { getPrefs, getServerPrefs, subscribePrefs } from '@/lib/prefs';
+import Link from 'next/link';
 import { useSyncExternalStore } from 'react';
 import { Avatar } from './people';
 import { Icon } from './Icon';
@@ -50,9 +51,13 @@ export function PersonRow({
 
   return (
     <li className="flex items-center gap-3 py-3">
-      <Avatar name={member.name} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-semibold">{member.name}</p>
+      <Link
+        href={`/people/${member.id}`}
+        className="flex min-w-0 flex-1 items-center gap-3"
+      >
+        <Avatar name={member.name} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold">{member.name}</p>
         <p
           className={`flex items-center gap-1 text-sm font-semibold ${
             owesMe ? 'text-get' : iOwe ? 'text-owe' : 'text-muted'
@@ -62,7 +67,8 @@ export function PersonRow({
           {iOwe && <Icon name="arrowUp" size={14} />}
           {owesMe ? `owes you ${amount}` : iOwe ? `you owe ${amount}` : 'settled up'}
         </p>
-      </div>
+        </div>
+      </Link>
       {paise !== 0 && (
         <div className="flex shrink-0 items-center gap-1">
           {owesMe && (
