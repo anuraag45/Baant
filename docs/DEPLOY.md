@@ -1,0 +1,94 @@
+# Deploying Baant
+
+Baant is a Next.js app. The phone keeps each household locally and works offline. The server is only needed for sharing (invite links and sync) and for Gemini reading. Production sharing should use PostgreSQL.
+
+## Pick a setup
+
+| Setup | Storage | Notes |
+| --- | --- | --- |
+| Vercel (recommended) + Neon or Supabase | PostgreSQL | Serverless. `DATABASE_URL` is required for sharing. |
+| A VPS or your own machine, one process | PostgreSQL, or the file store | The file store (`.data/ledger.json`) works for a few households on a persistent disk. The server logs a warning at start. |
+| Vercel, Netlify or AWS Lambda without a database | none | Sharing is refused with "Sharing needs a database on this server" and the app stays fully local. `/api/health` answers 503. |
+
+The server picks storage at start: `DATABASE_URL` set means PostgreSQL through Prisma, otherwise the file store. On serverless hosts (`VERCEL`, `NETLIFY` or `AWS_LAMBDA_FUNCTION_NAME` set) the file store is refused, because the disk is read-only or thrown away between requests. `ALLOW_FILE_STORE=1` overrides this. Only use it on a host where you know the disk persists.
+
+## Environment variables
+
+| Name | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | For sharing in production | PostgreSQL URL used by the running app. On serverless use the pooled URL (see below). |
+| `DIRECT_URL` | If `DATABASE_URL` is pooled | Direct (unpooled) URL. Used only by `scripts/migrate-deploy.mjs` to apply migrations. |
+| `APP_ORIGIN` | Yes | Public origin for invite links, for example `https://baant.example`. |
+| `TRUST_PROXY` | On Vercel or behind a proxy | Number of proxies in front of the app. `1` on Vercel or behind nginx. Rate limits use the client address the last trusted proxy added. |
+| `GEMINI_API_KEY` | No | Server-only key for paste-anything, receipts and friendlier recap. Without it the local parser still works. |
+| `GEMINI_MODEL` | No | Default `gemini-3.5-flash-lite`. |
+| `AI_RATE_PER_MIN` | No | Gemini calls per IP per minute. Default 10. |
+| `AI_DAILY_LIMIT` | No | Gemini calls per day across the server. Default 200. |
+| `AI_CACHE_FILE` | No | AI answer cache path. Default `.data/ai-cache.json`. Use `off` on serverless. |
+| `DATA_DIR` | No | Folder for the file store. Default `.data/`. |
+| `ALLOW_FILE_STORE` | No | `1` lets the file store run on a serverless host. Leave unset. |
+
+Never commit real values. `.env.example` holds placeholders only, and `.env.local` is git-ignored.
+
+## Vercel with Neon or Supabase
+
+1. Create a PostgreSQL database.
+   - Neon: copy the pooled connection string (host contains `-pooler`) and the direct one.
+   - Supabase: copy the transaction pooler string (port 6543) and the direct or session string (port 5432).
+2. In Vercel, Project Settings, Environment Variables, add:
+   - `DATABASE_URL` = pooled URL with `?pgbouncer=true&connection_limit=1` appended (use `&` if it already has a `?`). `pgbouncer=true` turns off prepared statements, which transaction pooling does not support. `connection_limit=1` keeps each function instance to one connection.
+   - `DIRECT_URL` = direct URL.
+   - `APP_ORIGIN` = your production URL, `TRUST_PROXY` = `1`, `AI_CACHE_FILE` = `off`, and the Gemini variables if you use them.
+3. Build. `package.json` has a `vercel-build` script, which Vercel runs instead of `build`:
+
+   ```bash
+   prisma generate && node scripts/migrate-deploy.mjs && next build
+   ```
+
+   `migrate-deploy.mjs` applies the committed migrations in `prisma/migrations` over `DIRECT_URL` (or `DATABASE_URL` if there is no `DIRECT_URL`) and skips when neither is set. Migrations only add things, so running them on every deploy is safe.
+4. Deploy, then check health (next section).
+
+Preview deployments share the production database unless you give the Preview environment its own `DATABASE_URL` and `DIRECT_URL`. Give previews a separate database or branch (Neon branches work well).
+
+## VPS or your own machine
+
+```bash
+npm ci
+export DATABASE_URL=postgresql://user:pass@host:5432/baant   # or leave unset for the file store
+npm run db:migrate          # prisma migrate deploy
+npm run build
+npm start                   # PORT=3000 by default
+```
+
+Run one process when using the file store, keep `.data/` on a persistent disk and back it up. With PostgreSQL you can run several processes.
+
+## Health check
+
+`GET /api/health` answers without authentication and never includes URLs, hosts or error text.
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| 200 | `{"ok":true,"store":"postgres","storage":"up"}` | Storage answered (`SELECT 1` on PostgreSQL, a write check on the file store). |
+| 503 | `{"ok":false,"store":"postgres","storage":"down"}` | Database unreachable or wrong credentials. |
+| 503 | `{"ok":false,"store":"file","storage":"unavailable"}` | No database on a serverless host. |
+
+Point your uptime monitor at it. After a deploy, `curl -s https://your-app/api/health` should show `"store":"postgres"`.
+
+## Rollback
+
+- App code: in Vercel, Deployments, pick the last good deployment and choose Promote (or Instant Rollback). On a VPS, check out the previous commit, `npm run build` and restart.
+- Database: migrations are not rolled back automatically. Baant migrations only add tables or columns, so an older build keeps working on a newer schema. If a migration itself fails, `prisma migrate deploy` stops and the build fails, so the old deployment keeps serving. Fix the migration, then mark it with `npx prisma migrate resolve --rolled-back <name>` before deploying again.
+- Data: take a backup before risky changes (`pg_dump`, or a Neon branch or Supabase backup). Phones keep their own full copy of each household and push it again when they next sync, so a server restore loses at most what phones have not yet pushed.
+
+## Trying it locally on real PostgreSQL
+
+No Docker or system install needed. `embedded-postgres` (a dev dependency) downloads real PostgreSQL binaries.
+
+```bash
+npm run db:local     # starts PostgreSQL in .data/pg and prints a DATABASE_URL for .env.local
+npm run db:migrate   # in another terminal, with that DATABASE_URL set
+npm run test:pg      # throwaway database: migrations, then the full repo contract suite on PrismaRepo
+npm run build && npm run smoke:pg   # throwaway database, next start, /api/health and the two-client sync smoke
+```
+
+PostgreSQL refuses to run as root. When the scripts run as root (some containers), the database process drops to uid 1000 (`PG_RUN_AS_UID` to change it) with `setpriv` and uses TCP only. `PG_PORT` picks a fixed port, `PG_VERBOSE=1` prints server logs.

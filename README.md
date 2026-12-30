@@ -22,8 +22,10 @@ Requires Node 20+ (developed on Node 24, npm 11).
 | `AI_DAILY_LIMIT` | Optional. Gemini calls allowed per day across all users of this server. Default 200. |
 | `AI_CACHE_FILE` | Optional. Path of the AI answer cache. Defaults to `.data/ai-cache.json`. Set `off` for memory only. |
 | `TRUST_PROXY` | Optional. Number of reverse proxies in front of the app (1 on Vercel or behind nginx). When unset, `X-Forwarded-For` is ignored and all callers share one rate limit bucket. |
-| `DATABASE_URL` | Optional PostgreSQL URL. When empty, shared households are stored in `.data/ledger.json`. When set, Prisma is used instead. |
+| `DATABASE_URL` | PostgreSQL URL, recommended in production. When empty, shared households are stored in `.data/ledger.json`. When set, Prisma is used instead. Use the pooled URL on serverless (see `docs/DEPLOY.md`). |
+| `DIRECT_URL` | Optional. Direct (unpooled) URL used only to apply migrations when `DATABASE_URL` is pooled. |
 | `DATA_DIR` | Optional. Folder for the file adapter. Defaults to `.data/` in the project. |
+| `ALLOW_FILE_STORE` | Optional. `1` lets the file adapter run on a serverless host. Leave unset. |
 | `APP_ORIGIN` | Optional. Public origin used to build invite links, for example `https://baant.example`. Defaults to the address the request came to. |
 
 `.env.local` is git-ignored. Never commit it. `.env.example` holds placeholders only.
@@ -32,6 +34,8 @@ Requires Node 20+ (developed on Node 24, npm 11).
 
 ```bash
 npm run typecheck && npm run lint && npm test && npm run build
+npm run test:pg      # repo contract suite on a real, throwaway PostgreSQL (embedded-postgres, no Docker)
+npm run smoke:pg     # after a build: next start on that PostgreSQL, /api/health and the two-client sync smoke
 ```
 
 ## How sharing works
@@ -61,12 +65,17 @@ npx prisma migrate deploy  # production: applies committed migrations
 npx prisma db push         # quick start without migration files
 ```
 
-`npm run db:generate`, `db:migrate:dev` and `db:migrate` run the same commands. Try the whole flow without a browser: start the app, then `node scripts/sync-smoke.mjs http://localhost:3000`.
+`npm run db:generate`, `db:migrate:dev` and `db:migrate` run the same commands. The initial migration is committed in `prisma/migrations`. `npm run db:local` starts a real PostgreSQL in `.data/pg` (npm `embedded-postgres`) and prints a `DATABASE_URL` to use. Try the whole flow without a browser: start the app, then `node scripts/sync-smoke.mjs http://localhost:3000`.
+
+`GET /api/health` reports `{"ok":true,"store":"postgres"|"file","storage":"up"}` (503 with `"storage":"down"` or `"unavailable"` otherwise), with no URLs or error text.
 
 ## Deploy
 
-- **A VPS or your own machine.** `npm run build && npm start`. The default file adapter works, keep `.data/` on a persistent disk and back it up. One server process only.
-- **Vercel.** Add `GEMINI_API_KEY` and `GEMINI_MODEL`, and for sharing add a PostgreSQL `DATABASE_URL` (Neon, Supabase and similar). Run `npx prisma migrate deploy` (or `db push`) against it once. The file adapter is not for serverless: without `DATABASE_URL` on Vercel the sharing routes answer "not set up on this server" and the app stays fully local. Set `APP_ORIGIN` to your public URL so invite links are right.
+Full guide: [docs/DEPLOY.md](docs/DEPLOY.md) (Vercel with Neon or Supabase, env table, health check, rollback). In short:
+
+- **Production uses PostgreSQL.** Set `DATABASE_URL`. On Vercel the `vercel-build` script runs `prisma generate`, applies migrations (over `DIRECT_URL` when set) and builds.
+- **Serverless without a database.** The file adapter is refused on Vercel, Netlify and AWS Lambda (unless `ALLOW_FILE_STORE=1`). Sharing answers "Sharing needs a database on this server", `/api/health` answers 503 and the app stays fully local.
+- **A VPS or your own machine.** `npm run build && npm start`. PostgreSQL is best. The file adapter still works for a few households on a persistent disk with one process, and logs a warning at start in production. Back up `.data/`.
 - The in-memory AI cache and rate limits are per instance, which is fine for a household-sized app.
 
 ## Known limits
@@ -76,7 +85,7 @@ npx prisma db push         # quick start without migration files
 - Free-tier Gemini is rate limited. Local parsing covers common messages, and receipt photos need the API.
 - Last writer wins by each phone's clock, per record. If two people edit the same expense offline, the later edit is kept.
 - A person can be claimed once. If someone loses their phone they rejoin under a new name through a fresh link.
-- The Prisma repo is tested with a mocked client, not against a live database. Treat PostgreSQL as unverified until you run it once against your own database. It has a unique constraint on one device per member, so a double claim fails instead of succeeding twice.
+- The Prisma repo runs the same contract suite as the file repo on a real PostgreSQL (`npm run test:pg`), including concurrent claims of one member and of a single-use invite. It has not been run against Neon or Supabase poolers in this build.
 - Device tokens do not expire. "Stop sharing on this phone" and "Erase everything" in Settings tell the server this phone left (`POST /api/devices/leave`, best effort: if the phone is offline the server keeps the token and member), but there is no way yet to remove another person's phone. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
 - The file adapter rereads `.data/ledger.json` on each request. It suits one household of a handful of people and a few phones, roughly tens of households. Use `DATABASE_URL` beyond that.
 - INR only.
@@ -104,5 +113,7 @@ Limits that keep the free tier safe:
 - `src/lib/core`: paise-exact money, dates, splits, UPI and WhatsApp links, CSV. Pure and unit tested.
 - `src/lib/ledger`: model, local store, selectors, recurring bills, merge, and the sync engine (`sync.ts`).
 - `src/lib/server`: file and Prisma repos, tokens, request validation, API handlers.
-- `prisma/schema.prisma`: optional PostgreSQL schema.
+- `prisma/schema.prisma` and `prisma/migrations`: PostgreSQL schema and migrations.
+- `scripts`: `pg-dev.mjs` (local PostgreSQL), `pg-smoke.sh`, `sync-smoke.mjs`, `migrate-deploy.mjs`.
+- `docs/DEPLOY.md`: hosting guide.
 - `docs/PLAN.md`: product plan, data model, module map, build order, status of done and not done.
