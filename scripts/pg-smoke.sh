@@ -4,8 +4,9 @@
 # Starts a throwaway PostgreSQL (scripts/pg-dev.mjs), applies migrations, runs `next start` against
 # it, checks /api/health and runs scripts/sync-smoke.mjs. SMOKE_PORT picks the app port (default 3917).
 set -u
-if [ -z "${DATABASE_URL:-}" ]; then
-  exec node scripts/pg-dev.mjs --temp -- bash "$0"
+# Always use a fresh throwaway database, never a DATABASE_URL that happens to be in the shell.
+if [ -z "${BAANT_SMOKE_INNER:-}" ]; then
+  BAANT_SMOKE_INNER=1 exec node scripts/pg-dev.mjs --temp -- bash "$0"
 fi
 PORT="${SMOKE_PORT:-3917}"
 LOG="$(mktemp -d)/next.log"
