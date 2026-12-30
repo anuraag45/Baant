@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ActivityScreen } from '@/components/ActivityScreen';
+import { ExpenseComposer } from '@/components/ExpenseComposer';
+import { HomeScreen } from '@/components/HomeScreen';
+import { getState } from '@/lib/ledger/store';
+import { renderInLedger, resetStore, seedFlat, spend } from '@/test/helpers';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => '/',
+}));
+
+beforeEach(() => {
+  resetStore();
+});
+
+const press = (digits: string) => {
+  for (const d of digits) {
+    fireEvent.click(screen.getByRole('button', { name: d === '.' ? 'Decimal point' : d }));
+  }
+};
+
+describe('Quick Add', () => {
+  it('shows the live share preview and saves in one tap', () => {
+    const flat = seedFlat();
+    const onDone = vi.fn();
+    renderInLedger(<ExpenseComposer onDone={onDone} />);
+
+    expect(screen.getByRole('button', { name: /enter an amount/i })).toBeDisabled();
+    press('450');
+    expect(screen.getByTestId('share-preview')).toHaveTextContent('₹450 / 4 = ₹112.50 each');
+    expect(screen.getByTestId('share-preview')).toHaveAttribute('aria-live', 'polite');
+
+    fireEvent.change(screen.getByLabelText('What was it for?'), { target: { value: 'Blinkit' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save ₹450/i }));
+
+    const expenses = getState().expenses;
+    expect(expenses).toHaveLength(1);
+    expect(expenses[0]).toMatchObject({ amountPaise: 45000, paidBy: flat.me, categoryId: 'groceries', note: 'Blinkit' });
+    expect(expenses[0]!.shares.map((s) => s.paise)).toEqual([11250, 11250, 11250, 11250]);
+    expect(onDone).toHaveBeenCalled();
+    expect(screen.getByText('Added ₹450 for Blinkit.')).toBeInTheDocument();
+  });
+
+  it('handles remainder paise so shares always sum', () => {
+    seedFlat();
+    renderInLedger(<ExpenseComposer onDone={() => {}} />);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Split with' })).getByRole('button', { name: 'Riya' }));
+    press('100');
+    expect(screen.getByTestId('share-preview')).toHaveTextContent('₹100 / 3 = ₹33.33 each, remainder paise handled');
+    fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+    const shares = getState().expenses[0]!.shares;
+    expect(shares.reduce((sum, s) => sum + s.paise, 0)).toBe(10000);
+    expect(shares).toHaveLength(3);
+  });
+
+  it('Undo removes the saved expense', () => {
+    seedFlat();
+    renderInLedger(<ExpenseComposer onDone={() => {}} />);
+    press('90');
+    fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+    expect(getState().expenses).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+    expect(getState().expenses).toHaveLength(0);
+    expect(screen.getByText('Undone.')).toBeInTheDocument();
+  });
+
+  it('keeps the draft in sessionStorage', () => {
+    seedFlat();
+    const first = renderInLedger(<ExpenseComposer onDone={() => {}} />);
+    press('725');
+    first.unmount();
+    renderInLedger(<ExpenseComposer onDone={() => {}} />);
+    expect(screen.getByTestId('amount')).toHaveTextContent('725');
+  });
+});
+
+describe('Home balance copy', () => {
+  it('says you get money when others owe you', () => {
+    seedFlat((s, f) => spend(s, f, 400, f.me));
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByText('You get')).toBeInTheDocument();
+    expect(screen.getByTestId('net-amount')).toHaveTextContent('₹300');
+    expect(screen.getAllByText('owes you ₹100', { selector: 'p' })).toHaveLength(3);
+  });
+
+  it('says you owe money when you are behind', () => {
+    seedFlat((s, f) => spend(s, f, 800, f.riya));
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByText('You owe')).toBeInTheDocument();
+    expect(screen.getByText('you owe ₹200', { selector: 'p' })).toBeInTheDocument();
+  });
+
+  it('says all settled with no balances', () => {
+    seedFlat();
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByText('All settled')).toBeInTheDocument();
+    expect(screen.getByText(/add your first expense/i)).toBeInTheDocument();
+  });
+});
+
+describe('Settle flow', () => {
+  it('records a settlement and Undo takes it back', () => {
+    const flat = seedFlat((s, f) => spend(s, f, 400, f.me));
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByText('You get')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settle with Riya' }));
+    const dialog = screen.getByRole('dialog', { name: /settle with riya/i });
+    expect(within(dialog).getByLabelText('Amount in rupees')).toHaveValue('100');
+    fireEvent.click(within(dialog).getByRole('button', { name: /mark as settled/i }));
+
+    const settlements = getState().settlements;
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0]).toMatchObject({ from: flat.riya, to: flat.me, paise: 10000 });
+    expect(screen.getByText('Marked ₹100 as settled with Riya.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+    expect(getState().settlements).toHaveLength(0);
+  });
+
+  it('offers a UPI deep link with the amount when you owe someone with a UPI id', () => {
+    seedFlat((s, f) => spend(s, f, 800, f.arjun));
+    renderInLedger(<HomeScreen />);
+    const link = screen.getByRole('link', { name: 'Settle with Arjun' });
+    expect(link.getAttribute('href')).toBe(
+      'upi://pay?pa=arjun@oksbi&pn=Arjun&am=200.00&cu=INR&tn=Baant%20Flat%204B',
+    );
+  });
+});
+
+describe('Activity delete and restore', () => {
+  it('deletes with Undo, then lists it under Recently deleted', () => {
+    seedFlat((s, f) => spend(s, f, 400, f.me, 'Milk run'));
+    renderInLedger(<ActivityScreen />);
+    fireEvent.click(screen.getByRole('button', { name: /milk run/i }));
+    fireEvent.click(screen.getByRole('button', { name: /delete/i }));
+    expect(getState().expenses[0]!.deletedAt).toBeDefined();
+    expect(screen.getByText('Recently deleted')).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+    });
+    expect(getState().expenses[0]!.deletedAt).toBeUndefined();
+  });
+
+  it('filters by search text', () => {
+    seedFlat((s, f) => spend(spend(s, f, 400, f.me, 'Milk run'), f, 200, f.riya, 'Chai'));
+    renderInLedger(<ActivityScreen />);
+    fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'chai' } });
+    expect(screen.getByRole('button', { name: /chai/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /milk run/i })).not.toBeInTheDocument();
+  });
+});
