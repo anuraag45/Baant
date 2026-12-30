@@ -8,8 +8,9 @@ import type {
   Reply,
   SyncData,
 } from '@/lib/server/handlers';
+import { formatMoney } from '../core/money';
 import { sameRecord } from './canonical';
-import { mergeIntoState, sharedRecords } from './merge';
+import { mergeIntoState, pickNewer, sharedRecords } from './merge';
 import { RECORD_KEYS, type LedgerRecords, type LedgerState } from './model';
 
 /**
@@ -59,6 +60,18 @@ export type SyncDeps = {
   baseUrl?: string;
   /** Short name for this phone in the devices list, such as "Android phone". */
   deviceLabel?: string;
+  /** Called when a remote version replaced a change that was still waiting on this phone. */
+  onConflicts?: (notes: ConflictNote[]) => void;
+};
+
+export type ConflictNote = {
+  id: string;
+  kind: 'expense' | 'payment' | 'bill';
+  /** Short text for the record, such as "Dinner, ₹450". */
+  label: string;
+  /** True when the other phone deleted it. */
+  deleted: boolean;
+  at: string;
 };
 
 /** True when the server no longer accepts this phone (signed out, moved, removed or expired). */
@@ -148,6 +161,47 @@ function strip(record: object): object {
   const { myMemberId: _mine, ...rest } = record as { myMemberId?: string };
   void _mine;
   return rest;
+}
+
+/**
+ * Local edits that are still waiting to be sent and are about to lose to a different, newer
+ * remote version (last writer wins). `waiting` maps record id to the updatedAt of my edit.
+ */
+export function findOverwritten(
+  state: LedgerState,
+  remote: LedgerRecords,
+  waiting: Map<string, string>,
+  at: string,
+): ConflictNote[] {
+  const notes: ConflictNote[] = [];
+  const check = (
+    kind: ConflictNote['kind'],
+    locals: { id: string; updatedAt: string; deletedAt?: string }[],
+    incoming: { id: string; updatedAt: string; deletedAt?: string }[],
+    label: (r: never) => string,
+  ) => {
+    const byId = new Map(locals.map((r) => [r.id, r]));
+    for (const item of incoming) {
+      const mine = byId.get(item.id);
+      if (
+        mine &&
+        !mine.deletedAt &&
+        waiting.get(item.id) === mine.updatedAt &&
+        !sameRecord(strip(mine), strip(item)) &&
+        pickNewer(mine, item) === item
+      ) {
+        notes.push({ id: item.id, kind, label: label(mine as never), deleted: item.deletedAt !== undefined, at });
+      }
+    }
+  };
+  check('expense', state.expenses, remote.expenses, (e: LedgerState['expenses'][number]) =>
+    `${e.note || 'Expense'}, ${formatMoney(e.amountPaise)}`,
+  );
+  check('payment', state.settlements, remote.settlements, (p: LedgerState['settlements'][number]) =>
+    `Payment, ${formatMoney(p.paise)}`,
+  );
+  check('bill', state.recurring, remote.recurring, (r: LedgerState['recurring'][number]) => r.name);
+  return notes;
 }
 
 /**
@@ -243,10 +297,14 @@ export function createSyncEngine(deps: SyncDeps) {
     call<T>(path, { method: 'POST', body: JSON.stringify(body) }, token);
 
   /** Merges server records into local state. Returns how many records changed here. */
-  function applyRemote(remote: LedgerRecords, householdId: string): number {
+  function applyRemote(remote: LedgerRecords, householdId: string, waiting: Map<string, string>): number {
     const changed = onlyChanged(deps.getState(), remote, householdId);
     const count = countOf(changed);
     if (count > 0) {
+      const notes = findOverwritten(deps.getState(), changed, waiting, deps.now());
+      if (notes.length > 0) {
+        deps.onConflicts?.(notes);
+      }
       deps.updateState((state) => mergeIntoState(state, onlyChanged(state, remote, householdId)));
     }
     return count;
@@ -262,6 +320,12 @@ export function createSyncEngine(deps: SyncDeps) {
     // One millisecond back, so an edit made in the same millisecond is never skipped.
     const startedAt = new Date(Date.parse(deps.now()) - 1).toISOString();
     const pending = pendingRecords(deps.getState(), config);
+    const waiting = new Map<string, string>();
+    for (const key of ['expenses', 'settlements', 'recurring'] as const) {
+      for (const r of pending[key]) {
+        waiting.set(r.id, r.updatedAt);
+      }
+    }
     const chunks = countOf(pending) > 0 ? chunkRecords(pending) : [null];
     let cursor = config.cursor;
     let pulled = 0;
@@ -272,7 +336,7 @@ export function createSyncEngine(deps: SyncDeps) {
       if (!reply.ok) {
         return reply;
       }
-      pulled += applyRemote(reply.data.records, config.householdId);
+      pulled += applyRemote(reply.data.records, config.householdId, waiting);
       for (const key of RECORD_KEYS) {
         for (const item of reply.data.records[key]) {
           if (item.updatedAt > startedAt) {

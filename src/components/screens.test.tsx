@@ -6,6 +6,7 @@ import { ExpenseComposer } from '@/components/ExpenseComposer';
 import { HomeScreen } from '@/components/HomeScreen';
 import { PersonScreen } from '@/components/PersonScreen';
 import { addSettlement } from '@/lib/ledger/actions';
+import { addConflicts, clearConflicts } from '@/lib/ledger/conflicts';
 import { getState } from '@/lib/ledger/store';
 import { renderInLedger, resetStore, seedFlat, spend, TODAY } from '@/test/helpers';
 
@@ -238,5 +239,17 @@ describe('Person summary', () => {
     seedFlat();
     renderInLedger(<PersonScreen memberId="nobody" />);
     expect(screen.getByText('Could not find that person')).toBeInTheDocument();
+  });
+});
+
+describe('Sync conflict note', () => {
+  it('lists edits that were replaced and lets you dismiss them', () => {
+    seedFlat((s, f) => spend(s, f, 400, f.me, 'Veggies'));
+    addConflicts([{ id: 'c1', kind: 'expense', label: 'Veggies, ₹400', deleted: false, at: 'now' }]);
+    renderInLedger(<ActivityScreen />);
+    expect(screen.getByText('A flatmate changed the expense Veggies, ₹400. Your edit was replaced.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /dismiss note about veggies/i }));
+    expect(screen.queryByText(/Your edit was replaced/)).not.toBeInTheDocument();
+    clearConflicts();
   });
 });

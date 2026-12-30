@@ -21,6 +21,7 @@ import {
   type SyncConfig,
   type SyncOutcome,
 } from '@/lib/ledger/sync';
+import { getConflicts, getServerConflicts, subscribeConflicts } from '@/lib/ledger/conflicts';
 import { browserEngine } from '@/lib/ledger/syncBrowser';
 import { useLedger } from './LedgerProvider';
 
@@ -67,7 +68,9 @@ function isOffline(): boolean {
  * while the app is visible, and shortly after a local change. Without a share it does nothing.
  */
 export function SyncProvider({ children }: { children: ReactNode }) {
-  const { state, ready } = useLedger();
+  const { state, ready, notify } = useLedger();
+  const conflicts = useSyncExternalStore(subscribeConflicts, getConflicts, getServerConflicts);
+  const seenConflicts = useRef<Set<string> | null>(null);
   const config = useSyncExternalStore(subscribeSyncConfig, getSyncConfig, getServerSyncConfig);
   const [phase, setPhase] = useState<'idle' | 'syncing' | 'offline' | 'error'>('idle');
   const [message, setMessage] = useState('');
@@ -126,6 +129,26 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   // A new device token (after joining again) restarts syncing right away.
   const deviceToken = config?.deviceToken;
   const waiting = shared ? pendingCount(state, config) : 0;
+
+  // A gentle heads-up when a flatmate's newer edit replaced one of mine. Details live in Activity.
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    const seen = seenConflicts.current;
+    seenConflicts.current = new Set(conflicts.map((n) => `${n.id}@${n.at}`));
+    if (seen === null) {
+      return;
+    }
+    const fresh = conflicts.filter((n) => !seen.has(`${n.id}@${n.at}`));
+    if (fresh.length > 0) {
+      notify(
+        fresh.length === 1
+          ? 'A flatmate changed something you edited. See Activity.'
+          : `A flatmate changed ${fresh.length} things you edited. See Activity.`,
+      );
+    }
+  }, [conflicts, ready, notify]);
 
   // Start, then poll while visible and react to focus and connection changes.
   useEffect(() => {

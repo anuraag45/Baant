@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
+import { clearConflicts, conflictText, dismissConflict, getConflicts, getServerConflicts, subscribeConflicts } from '@/lib/ledger/conflicts';
 import { CATEGORY_META } from '@/lib/categories';
 import { formatDate } from '@/lib/core/dates';
 import { daysBetween } from '@/lib/core/dates';
@@ -36,6 +37,7 @@ export function ActivityScreen() {
   const [kind, setKind] = useState<'all' | 'expense' | 'settlement'>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const conflicts = useSyncExternalStore(subscribeConflicts, getConflicts, getServerConflicts);
 
   const feed = useMemo(
     () => (household ? activityFeed(state, household.id) : []),
@@ -109,6 +111,34 @@ export function ActivityScreen() {
   return (
     <>
       <PageHeader title="Activity" eyebrow={household.name} />
+
+      {conflicts.length > 0 && (
+        <section aria-labelledby="notes-heading" className="card mb-4 border-owe/40 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="notes-heading" className="font-display text-lg font-semibold">
+              Changed by a flatmate
+            </h2>
+            <button type="button" className="btn-text" onClick={clearConflicts}>
+              Clear all
+            </button>
+          </div>
+          <ul className="mt-1 divide-y divide-line">
+            {conflicts.map((n) => (
+              <li key={n.id} className="flex items-center justify-between gap-3 py-2">
+                <span className="text-sm">{conflictText(n)}</span>
+                <button
+                  type="button"
+                  className="tap shrink-0 rounded-full px-3 text-sm font-semibold text-accent-ink"
+                  aria-label={`Dismiss note about ${n.label}`}
+                  onClick={() => dismissConflict(n.id)}
+                >
+                  Got it
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {feed.length === 0 && deleted.length === 0 ? (
         <div className="card p-5">

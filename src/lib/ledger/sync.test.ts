@@ -21,7 +21,9 @@ import { emptyState, type LedgerState } from './model';
 import { netBalances } from './selectors';
 import {
   createSyncEngine,
+  findOverwritten,
   pendingCount,
+  type ConflictNote,
   syncErrorMessage,
   type SyncConfig,
   type SyncEngine,
@@ -67,12 +69,13 @@ type Phone = {
   tamperToken: () => void;
 };
 
-function phone(): Phone {
+function phone(onConflicts?: (notes: ConflictNote[]) => void): Phone {
   let state = emptyState();
   let config: SyncConfig | null = null;
   const engine = createSyncEngine({
     fetchFn: serverFetch,
     now: T,
+    onConflicts,
     getState: () => state,
     updateState: (change) => {
       state = change(state);
@@ -136,8 +139,8 @@ afterEach(() => {
 });
 
 /** Aman starts a flat with Riya and Meera on phone A and shares it. */
-async function startFlat() {
-  const a = phone();
+async function startFlat(onConflicts?: (notes: ConflictNote[]) => void) {
+  const a = phone(onConflicts);
   let householdId = '';
   let amanId = '';
   let riyaId = '';
@@ -266,6 +269,43 @@ describe('convergence', () => {
     await syncOk(b);
     expect(a.state().expenses.find((e) => e.id === 'e-groceries')?.note).toBe('newer');
     expect(b.state().expenses.find((e) => e.id === 'e-groceries')?.note).toBe('newer');
+  });
+
+  it('tells the loser of a last-writer-wins clash, and stays quiet otherwise', async () => {
+    const notes: ConflictNote[] = [];
+    const { a, riyaId, token } = await startFlat((n) => notes.push(...n));
+    const b = phone();
+    await b.engine.join(token, { memberId: riyaId });
+    minute += 10;
+    a.edit((s) => editExpense(s, 'e-groceries', { note: 'older' }, { now: T() }));
+    minute += 10;
+    b.edit((s) => editExpense(s, 'e-groceries', { note: 'newer' }, { now: T() }));
+    await syncOk(b);
+    await syncOk(a);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ id: 'e-groceries', kind: 'expense', deleted: false });
+    expect(notes[0]!.label).toContain('older');
+
+    // A plain pull of someone else's edit, with nothing of mine waiting, is not a clash.
+    minute += 10;
+    b.edit((s) => editExpense(s, 'e-groceries', { note: 'later still' }, { now: T() }));
+    await syncOk(b);
+    await syncOk(a);
+    expect(notes).toHaveLength(1);
+  });
+
+  it('flags a delete that replaced my edit', () => {
+    const state = emptyState();
+    const mine = { id: 'x', updatedAt: '2025-06-01T10:00:00.000Z', note: 'Dinner', amountPaise: 45000, householdId: 'h' };
+    const remoteDeleted = { ...mine, updatedAt: '2025-06-01T10:05:00.000Z', deletedAt: '2025-06-01T10:05:00.000Z' };
+    const withLocal = { ...state, expenses: [mine as never] };
+    const notes = findOverwritten(
+      withLocal,
+      { households: [], members: [], settlements: [], recurring: [], expenses: [remoteDeleted as never] },
+      new Map([['x', mine.updatedAt]]),
+      'now',
+    );
+    expect(notes).toEqual([{ id: 'x', kind: 'expense', label: 'Dinner, ₹450', deleted: true, at: 'now' }]);
   });
 
   it('propagates a delete and a settlement', async () => {

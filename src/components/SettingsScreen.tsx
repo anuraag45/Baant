@@ -6,6 +6,7 @@ import { amountToPaise } from '@/lib/amount';
 import { addMember, quickIou } from '@/lib/ledger/actions';
 import { memberRemovalBlock, removeMember, renameHousehold, restoreMember, updateMemberContact } from '@/lib/ledger/manage';
 import { browserEngine } from '@/lib/ledger/syncBrowser';
+import { clearConflicts } from '@/lib/ledger/conflicts';
 import { eraseState, validateState } from '@/lib/ledger/store';
 import { downloadText, ledgerCsv } from '@/lib/export';
 import { getPrefs, getServerPrefs, setPrefs, subscribePrefs, type Theme } from '@/lib/prefs';
@@ -111,6 +112,7 @@ export function SettingsScreen() {
     // Forget the device token and cursor first. The shared copy stays for flatmates.
     void browserEngine().stopSharing();
     eraseState();
+    clearConflicts();
     try {
       localStorage.removeItem('baant:onboarding');
       sessionStorage.removeItem('baant:add-draft');

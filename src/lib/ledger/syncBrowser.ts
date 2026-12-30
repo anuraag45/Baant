@@ -1,3 +1,4 @@
+import { addConflicts } from './conflicts';
 import { getState, updateState } from './store';
 import { createSyncEngine, getSyncConfig, setSyncConfig, type SyncEngine } from './sync';
 
@@ -25,6 +26,7 @@ export function browserEngine(): SyncEngine {
     getConfig: getSyncConfig,
     setConfig: setSyncConfig,
     deviceLabel: deviceLabel(),
+    onConflicts: addConflicts,
   });
   return engine;
 }
