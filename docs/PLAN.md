@@ -78,6 +78,38 @@ Server persistence uses BigInt paise columns in a Prisma PostgreSQL schema, with
 
 Personal budgets, account balances and net worth, financial health score, spending-behavior charts, personalized recommendations, Clerk, Arcjet, Resend emails, Inngest, US merchants and dollar vocabulary, and interest-bearing loans in the UI. The loan interest math is ported and tested, but only the interest-free IOU is shown.
 
+## V2 audit
+
+Read in full before choosing: HomeScreen, PeopleRows, SettleSheet, ActivityScreen, ExpenseComposer, SettingsScreen, selectors, splits, merge, sync, prefs, messages and export.
+
+What already existed:
+
+- Edit expense: Activity, tap a row, Edit opens the full composer.
+- Uneven splits: composer Details has equal, shares (weights) and exact amounts. Percentages are shares with weights that add to 100, so no separate mode.
+- Backup and restore (JSON) and CSV export in Settings. CSV is formula-injection safe. Restore is tested.
+- Hinglish: nudge message only.
+- Settlements appear in Activity with delete and Undo, but with no dedicated view.
+- Settle-up suggestion: `simplifyTransfers` is greedy in listed order, not used on Home.
+
+Selected and shipped:
+
+| Extra | Why |
+| --- | --- |
+| Minimal-transfer settle-up (`src/lib/core/simplify.ts`) | Flats of 4 to 6 people end up with chains of payments. "Settle everything in N payments" saves real UPI taps. Exact search by zero-sum subsets for small groups, greedy fallback for large ones, property tested. |
+| Payments history with person filter and undo | After a month of settling, people ask "did Riya pay me back?". Activity buried payments among expenses. |
+| Per-person summary page | Tap a person to see what they paid, what they owe, share by category. Ends WhatsApp arguments. |
+| Sync conflict note | Last writer wins can silently drop a flatmate's edit. A gentle note and a local log make that visible. Local only, so no server model or migration is needed. |
+| Hinglish labels toggle | The niche reads Hinglish. A small message catalog covers Home and the tab bar, switched with the existing Settings language choice. |
+
+Skipped:
+
+| Extra | Why |
+| --- | --- |
+| Percentage split UI | Shares mode already does it, extra mode would add UI without new ability. |
+| Multiple groups and switcher | Join, sync and device identity assume one shared household per phone. Doing it right is a project of its own. Friend IOUs already cover the second ledger most people want. |
+| Trip mode with end date | Needs a new synced field on households, so a migration plus repo contract work, for a nice-to-have. Revisit with multiple groups. |
+| Export polish | Already reachable and tested enough for the flat. No change. |
+
 ## Known limits
 
 - Greedy settle-up gives a valid but not always minimal set of transfers.
