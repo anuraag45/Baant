@@ -39,8 +39,11 @@ export function HomeScreen() {
   }
   const summary = myBalanceSummary(state, household.id, me.id);
   const balances = perPersonBalance(state, household.id, me.id)
-    .map((b) => ({ ...b, member: members.find((m) => m.id === b.memberId)! }))
-    .filter((b) => b.member)
+    // A removed person stays listed while a balance with them is open (an edit made offline can
+    // add one after they were removed), so it can still be settled.
+    .map((b) => ({ ...b, member: allMembers.find((m) => m.id === b.memberId)! }))
+    .filter((b) => b.member && (!b.member.deletedAt || b.paise !== 0))
+    .map((b) => (b.member.deletedAt ? { ...b, member: { ...b.member, name: `${b.member.name} (removed)` } } : b))
     .sort((a, b) => Math.abs(b.paise) - Math.abs(a.paise) || a.member.name.localeCompare(b.member.name));
   const due = dueSoon(state, household.id, today, 7);
   const recent = activityFeed(state, household.id, 5);

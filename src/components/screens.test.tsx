@@ -116,6 +116,29 @@ describe('Home balance copy', () => {
   });
 });
 
+describe('Home with a removed person', () => {
+  const remove = (id: string) => (s: ReturnType<typeof getState>) => ({
+    ...s,
+    members: s.members.map((m) => (m.id === id ? { ...m, deletedAt: '2025-06-10T00:00:00.000Z' } : m)),
+  });
+
+  it('keeps listing a removed person who still has a balance, so it can be settled', () => {
+    seedFlat((s, f) => remove(f.riya)(spend(s, f, 400, f.me)));
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByText('Riya (removed)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Settle with Riya (removed)' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /mark as settled/i }));
+    expect(getState().settlements).toHaveLength(1);
+    expect(screen.queryByText('Riya (removed)')).not.toBeInTheDocument();
+  });
+
+  it('hides a removed person who is settled up', () => {
+    seedFlat((s, f) => remove(f.riya)(s));
+    renderInLedger(<HomeScreen />);
+    expect(screen.queryByText(/Riya/)).not.toBeInTheDocument();
+  });
+});
+
 describe('Settle flow', () => {
   it('records a settlement and Undo takes it back', () => {
     const flat = seedFlat((s, f) => spend(s, f, 400, f.me));
