@@ -31,7 +31,7 @@ describe('Quick Add', () => {
     expect(screen.getByRole('button', { name: /enter an amount/i })).toBeDisabled();
     press('450');
     expect(screen.getByTestId('share-preview')).toHaveTextContent('₹450 / 4 = ₹112.50 each');
-    expect(screen.getByTestId('share-preview')).toHaveAttribute('aria-live', 'polite');
+    expect(screen.getByTestId('share-preview')).not.toHaveAttribute('aria-live');
 
     fireEvent.change(screen.getByLabelText('What was it for?'), { target: { value: 'Blinkit' } });
     fireEvent.click(screen.getByRole('button', { name: /^save ₹450/i }));
@@ -42,6 +42,17 @@ describe('Quick Add', () => {
     expect(expenses[0]!.shares.map((s) => s.paise)).toEqual([11250, 11250, 11250, 11250]);
     expect(onDone).toHaveBeenCalled();
     expect(screen.getByText('Added ₹450 for Blinkit.')).toBeInTheDocument();
+  });
+
+  it('says "Fix the split" when an amount is typed but exact shares do not add up', () => {
+    seedFlat();
+    renderInLedger(<ExpenseComposer onDone={() => {}} />);
+    press('100');
+    fireEvent.click(screen.getByRole('button', { name: 'Exact amounts' }));
+    fireEvent.change(screen.getByLabelText('Riya amount in rupees'), { target: { value: '30' } });
+    const button = screen.getByRole('button', { name: /fix the split/i });
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId('share-preview')).toHaveTextContent(/too much|left to assign/i);
   });
 
   it('handles remainder paise so shares always sum', () => {

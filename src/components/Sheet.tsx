@@ -70,7 +70,12 @@ export function Sheet({
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
-      opener?.focus?.();
+      if (opener?.isConnected) {
+        opener.focus?.();
+      } else {
+        // The row that opened the sheet is gone (for example after a delete).
+        document.getElementById('main')?.focus();
+      }
     };
   }, [open]);
 

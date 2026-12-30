@@ -44,7 +44,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
       <main
         id="main"
-        className={`flex-1 px-5 pt-[max(1.5rem,env(safe-area-inset-top))] ${
+        tabIndex={-1}
+        className={`flex-1 outline-none px-5 pt-[max(1.5rem,env(safe-area-inset-top))] ${
           showTabs ? 'pb-36' : 'pb-10'
         }`}
       >

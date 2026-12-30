@@ -350,7 +350,6 @@ export function ExpenseComposer({
           </span>
         </p>
         <p
-          aria-live="polite"
           data-testid="share-preview"
           className={`mt-3 min-h-[3rem] rounded-2xl bg-sunken px-4 py-3 text-sm font-medium ${
             problem ? 'text-owe' : 'text-ink'
@@ -539,7 +538,11 @@ export function ExpenseComposer({
           {error}
         </p>
         <button type="button" className="btn-primary w-full !py-4 text-lg disabled:opacity-50" disabled={!canSave} onClick={save}>
-          {canSave ? `${expense ? 'Save changes' : 'Save'} ${formatMoney(paise)}` : 'Enter an amount'}
+          {canSave
+            ? `${expense ? 'Save changes' : 'Save'} ${formatMoney(paise)}`
+            : paise > 0
+              ? 'Fix the split'
+              : 'Enter an amount'}
         </button>
       </div>
     </div>

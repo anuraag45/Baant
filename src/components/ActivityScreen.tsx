@@ -156,7 +156,10 @@ export function ActivityScreen() {
             </div>
           </div>
 
-          <div aria-live="polite" className="mt-4">
+          <p role="status" className="sr-only">
+            {filtering ? `${visible.length} ${visible.length === 1 ? 'result' : 'results'}` : ''}
+          </p>
+          <div className="mt-4">
             {visible.length === 0 ? (
               <div className="card p-5 text-center">
                 <p className="font-semibold">{filtering ? 'Nothing matches that.' : 'No activity yet.'}</p>
