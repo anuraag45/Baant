@@ -29,7 +29,7 @@ export function dayHeading(date: string, today: string): string {
 }
 
 export function ActivityScreen() {
-  const { state, household, members, me, today, commit } = useLedger();
+  const { state, household, members, allMembers, me, today, commit } = useLedger();
   const [query, setQuery] = useState('');
   const [person, setPerson] = useState('');
   const [category, setCategory] = useState<'' | CategoryId>('');
@@ -44,7 +44,7 @@ export function ActivityScreen() {
   if (!household || !me) {
     return null;
   }
-  const name = (id: string) => personName(members, id, me.id);
+  const name = (id: string) => personName(allMembers, id, me.id);
   const q = query.trim().toLowerCase();
 
   const visible = feed.filter((item) => {
@@ -86,15 +86,19 @@ export function ActivityScreen() {
     setEditing(false);
   };
 
+  const removeItem = (item: ActivityItem) => {
+    if (item.type === 'expense') {
+      commit((s) => deleteExpense(s, item.id), `Deleted ${item.expense.note || 'expense'}.`);
+    } else {
+      commit((s) => deleteSettlement(s, item.id), 'Deleted that payment.');
+    }
+  };
+
   const removeOpened = () => {
     if (!opened) {
       return;
     }
-    if (opened.type === 'expense') {
-      commit((s) => deleteExpense(s, opened.id), `Deleted ${opened.expense.note || 'expense'}.`);
-    } else {
-      commit((s) => deleteSettlement(s, opened.id), 'Deleted that payment.');
-    }
+    removeItem(opened);
     close();
   };
 
@@ -186,7 +190,13 @@ export function ActivityScreen() {
                   <ul className="divide-y divide-line">
                     {g.items.map((item) => (
                       <li key={item.id}>
-                        <ActivityRow item={item} members={members} meId={me.id} onOpen={() => setOpenId(item.id)} />
+                        <ActivityRow
+                          item={item}
+                          members={allMembers}
+                          meId={me.id}
+                          onOpen={() => setOpenId(item.id)}
+                          onDelete={() => removeItem(item)}
+                        />
                       </li>
                     ))}
                   </ul>

@@ -1,9 +1,10 @@
 'use client';
 
+import Link from 'next/link';
 import { useState, useSyncExternalStore } from 'react';
 import { amountToPaise } from '@/lib/amount';
 import { addMember, quickIou } from '@/lib/ledger/actions';
-import { renameHousehold, updateMemberContact } from '@/lib/ledger/manage';
+import { memberRemovalBlock, removeMember, renameHousehold, restoreMember, updateMemberContact } from '@/lib/ledger/manage';
 import { browserEngine } from '@/lib/ledger/syncBrowser';
 import { eraseState, validateState } from '@/lib/ledger/store';
 import { downloadText, ledgerCsv } from '@/lib/export';
@@ -29,7 +30,7 @@ function Section({ title, children, hint }: { title: string; children: React.Rea
 }
 
 export function SettingsScreen() {
-  const { state, household, members, me, today, commit, notify } = useLedger();
+  const { state, household, members, allMembers, me, today, commit, notify } = useLedger();
   const prefs = useSyncExternalStore(subscribePrefs, getPrefs, getServerPrefs);
   const [houseName, setHouseName] = useState(household?.name ?? '');
   const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -179,6 +180,34 @@ export function SettingsScreen() {
         <p role="alert" className="mt-1 min-h-5 text-sm font-semibold text-owe">
           {personError}
         </p>
+        {allMembers.some((m) => m.deletedAt) && (
+          <div className="mt-2">
+            <p className="label">Removed</p>
+            <ul className="divide-y divide-line">
+              {allMembers
+                .filter((m) => m.deletedAt)
+                .map((m) => (
+                  <li key={m.id} className="flex items-center justify-between gap-3 py-1">
+                    <span className="min-w-0 truncate text-muted">{m.name}</span>
+                    <button
+                      type="button"
+                      className="btn-text shrink-0"
+                      aria-label={`Add ${m.name} back`}
+                      onClick={() => {
+                        try {
+                          commit((s) => restoreMember(s, m.id), `${m.name} is back. Send a new invite if they use the app.`);
+                        } catch (e) {
+                          notify(e instanceof Error ? e.message : 'Could not add them back.', 'error');
+                        }
+                      }}
+                    >
+                      <Icon name="undo" size={16} /> Add back
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
       </Section>
 
       <ShareSection />
@@ -282,11 +311,13 @@ function MemberSheet({ member, onClose }: { member: Member | null; onClose: () =
 }
 
 function MemberForm({ member, onClose }: { member: Member; onClose: () => void }) {
-  const { commit } = useLedger();
+  const { commit, state } = useLedger();
   const [upiId, setUpiId] = useState(member.upiId ?? '');
   const [phone, setPhone] = useState(member.phone ?? '');
   const [error, setError] = useState('');
+  const block = memberRemovalBlock(state, member.id);
   return (
+    <>
     <form
       className="space-y-4"
       onSubmit={(e) => {
@@ -314,5 +345,37 @@ function MemberForm({ member, onClose }: { member: Member; onClose: () => void }
         Save
       </button>
     </form>
+    <div className="mt-6 border-t border-line pt-4">
+      <p className="font-semibold">Remove from household</p>
+      {block ? (
+        <>
+          <p className="mt-1 text-sm text-muted" role="status">
+            {block.message}
+          </p>
+          {block.settleFirst && (
+            <Link href="/" className="btn-quiet mt-3 w-full" onClick={onClose}>
+              Settle first
+            </Link>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-muted">
+            {member.name} is settled up. Their past expenses stay in the history, and their phone is signed out.
+          </p>
+          <button
+            type="button"
+            className="btn-quiet mt-3 w-full !text-owe"
+            onClick={() => {
+              commit((s) => removeMember(s, member.id), `Removed ${member.name}.`);
+              onClose();
+            }}
+          >
+            <Icon name="trash" size={18} /> Remove {member.name}
+          </button>
+        </>
+      )}
+    </div>
+    </>
   );
 }

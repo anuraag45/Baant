@@ -29,7 +29,7 @@ export function dueText(daysUntil: number): string {
 }
 
 export function HomeScreen() {
-  const { state, household, members, me, today } = useLedger();
+  const { state, household, members, allMembers, me, today } = useLedger();
   const [settling, setSettling] = useState<SettleTarget | null>(null);
   if (!household || !me) {
     return null;
@@ -206,7 +206,7 @@ export function HomeScreen() {
           <ul className="divide-y divide-line">
             {recent.map((item) => (
               <li key={item.id}>
-                <ActivityRow item={item} members={members} meId={me.id} />
+                <ActivityRow item={item} members={allMembers} meId={me.id} />
               </li>
             ))}
           </ul>

@@ -36,7 +36,7 @@ export function JoinScreen({ token }: { token: string }) {
         if (result.ok) {
           setView({ kind: 'ready', invite: result.data });
           const free = result.data.members.filter((m) => !m.taken);
-          setChoice(free.length === 1 ? free[0]!.id : '');
+          setChoice(result.data.moveMemberId ?? (free.length === 1 ? free[0]!.id : ''));
         } else {
           setView({ kind: 'problem', message: syncErrorMessage(result.reason) });
         }
@@ -87,7 +87,39 @@ export function JoinScreen({ token }: { token: string }) {
         </div>
       )}
 
-      {view.kind === 'ready' && (
+      {view.kind === 'ready' && view.invite.moveMemberId && (
+        <form
+          className="mt-4 space-y-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void join();
+          }}
+        >
+          <h1 className="font-display text-[1.75rem] font-semibold leading-tight">
+            Move to this phone
+          </h1>
+          <p>
+            You are moving{' '}
+            <strong>{view.invite.members.find((m) => m.id === view.invite.moveMemberId)?.name ?? 'this person'}</strong>{' '}
+            into {view.invite.householdName} on this phone. The old phone is signed out when you tap the button. Nothing
+            is lost, since everything is in the shared ledger.
+          </p>
+          {own && ownExpenses > 0 && (
+            <p className="rounded-2xl bg-sunken p-3 text-sm">
+              Joining swaps the household on this phone ({own.name}, {ownExpenses}{' '}
+              {ownExpenses === 1 ? 'expense' : 'expenses'}) for {view.invite.householdName}. Friend IOUs stay.
+            </p>
+          )}
+          <p role="alert" className="min-h-5 text-sm font-semibold text-owe">
+            {error}
+          </p>
+          <button type="submit" className="btn-primary w-full !py-4 text-lg" disabled={busy}>
+            {busy ? 'Moving' : 'Move to this phone'}
+          </button>
+        </form>
+      )}
+
+      {view.kind === 'ready' && !view.invite.moveMemberId && (
         <form
           className="mt-4 space-y-5"
           onSubmit={(e) => {

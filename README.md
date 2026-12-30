@@ -49,7 +49,7 @@ A household lives on your phone first and works fully offline. Sharing is option
 
 There are no accounts. Identity is the member you chose, tied to a device token kept in that browser. Invite and device tokens are random 128-bit values and the server stores only their SHA-256 hashes. Without a server (or when sharing is off) nothing changes: the app is fully local.
 
-API (all JSON, no personal data is logged): `POST /api/households`, `POST /api/invites`, `POST /api/invites/peek`, `POST /api/invites/redeem`, `GET|POST /api/sync` and `POST /api/devices/leave` with `Authorization: Bearer <device token>`. A push is rejected if a timestamp is more than 5 minutes ahead of the server clock or if it names a person who is not a member. Each device is limited to 120 calls a minute. Requests are limited to 1 MB and 500 records.
+API (all JSON, no personal data is logged): `POST /api/households`, `POST /api/invites`, `POST /api/invites/peek`, `POST /api/invites/redeem`, `GET|POST /api/sync`, `GET /api/devices`, `POST /api/devices/remove` and `POST /api/devices/leave` with `Authorization: Bearer <device token>`. A push is rejected if a timestamp is more than 5 minutes ahead of the server clock or if it names a person who is not a member. Each device is limited to 120 calls a minute. Requests are limited to 1 MB and 500 records.
 
 ### Storage
 
@@ -86,7 +86,7 @@ Full guide: [docs/DEPLOY.md](docs/DEPLOY.md) (Vercel with Neon or Supabase, env 
 - Last writer wins by each phone's clock, per record. If two people edit the same expense offline, the later edit is kept.
 - A person can be claimed once. If someone loses their phone they rejoin under a new name through a fresh link.
 - The Prisma repo runs the same contract suite as the file repo on a real PostgreSQL (`npm run test:pg`), including concurrent claims of one member and of a single-use invite. It has not been run against Neon or Supabase poolers in this build.
-- Device tokens do not expire. "Stop sharing on this phone" and "Erase everything" in Settings tell the server this phone left (`POST /api/devices/leave`, best effort: if the phone is offline the server keeps the token and member), but there is no way yet to remove another person's phone. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
+- Device tokens expire after 90 days without use. "Stop sharing on this phone" and "Erase everything" in Settings tell the server this phone left (`POST /api/devices/leave`, best effort: if the phone is offline the server keeps the token and member). Settings also lists the household's phones so you can sign one out or make a one-time "move to a new phone" link. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
 - The file adapter rereads `.data/ledger.json` on each request. It suits one household of a handful of people and a few phones, roughly tens of households. Use `DATABASE_URL` beyond that.
 - INR only.
 

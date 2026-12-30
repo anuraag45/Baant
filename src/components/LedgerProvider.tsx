@@ -35,7 +35,10 @@ export type LedgerContextValue = {
   ready: boolean;
   /** The household the app is about (friend IOUs live in separate private households). */
   household: Household | null;
+  /** People currently in the household. Use for pickers and splits. */
   members: Member[];
+  /** Everyone ever in the household, including removed people. Use to name people in past records. */
+  allMembers: Member[];
   me: Member | null;
   today: string;
   saveFailed: boolean;
@@ -137,13 +140,15 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LedgerContextValue>(() => {
     const household =
       state.households.find((h) => h.kind !== 'iou') ?? null;
-    const members = household ? state.members.filter((m) => m.householdId === household.id) : [];
+    const allMembers = household ? state.members.filter((m) => m.householdId === household.id) : [];
+    const members = allMembers.filter((m) => !m.deletedAt);
     const me = members.find((m) => m.id === state.deviceMemberId) ?? members[0] ?? null;
     return {
       state,
       ready,
       household,
       members,
+      allMembers,
       me,
       today,
       saveFailed,

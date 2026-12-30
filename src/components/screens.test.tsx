@@ -147,8 +147,8 @@ describe('Activity delete and restore', () => {
   it('deletes with Undo, then lists it under Recently deleted', () => {
     seedFlat((s, f) => spend(s, f, 400, f.me, 'Milk run'));
     renderInLedger(<ActivityScreen />);
-    fireEvent.click(screen.getByRole('button', { name: /milk run/i }));
-    fireEvent.click(screen.getByRole('button', { name: /delete/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^milk run/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
     expect(getState().expenses[0]!.deletedAt).toBeDefined();
     expect(screen.getByText('Recently deleted')).toBeInTheDocument();
 
@@ -162,7 +162,7 @@ describe('Activity delete and restore', () => {
     seedFlat((s, f) => spend(spend(s, f, 400, f.me, 'Milk run'), f, 200, f.riya, 'Chai'));
     renderInLedger(<ActivityScreen />);
     fireEvent.change(screen.getByLabelText('Search notes'), { target: { value: 'chai' } });
-    expect(screen.getByRole('button', { name: /chai/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /milk run/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^chai/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^milk run/i })).not.toBeInTheDocument();
   });
 });

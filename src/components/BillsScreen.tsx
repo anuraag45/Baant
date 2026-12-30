@@ -27,7 +27,7 @@ const PRESETS: { name: string; categoryId: CategoryId }[] = [
 type Editing = { bill: Recurring | null; preset?: { name: string; categoryId: CategoryId } };
 
 export function BillsScreen() {
-  const { state, household, members, me, today, commit } = useLedger();
+  const { state, household, allMembers, me, today, commit } = useLedger();
   const [editing, setEditing] = useState<Editing | null>(null);
   if (!household || !me) {
     return null;
@@ -87,7 +87,7 @@ export function BillsScreen() {
                 </button>
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2">
                   <p className="text-sm text-muted">
-                    {personName(members, bill.paidBy, me.id)} pays ·{' '}
+                    {personName(allMembers, bill.paidBy, me.id)} pays ·{' '}
                     {bill.split.mode === 'equal' ? 'split equally' : 'custom split'}
                   </p>
                   <button

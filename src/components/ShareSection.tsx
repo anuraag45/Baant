@@ -2,16 +2,30 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { inviteMessage, inviteWhatsappHref } from '@/lib/inviteMessage';
+import { daysBetween } from '@/lib/core/dates';
 import { syncErrorMessage } from '@/lib/ledger/sync';
+import type { DeviceView } from '@/lib/server/handlers';
 import { browserEngine } from '@/lib/ledger/syncBrowser';
 import { Icon } from './Icon';
 import { useLedger } from './LedgerProvider';
 import { useSync } from './SyncProvider';
 
 /** Settings: share the household with flatmates, or invite another one. Entirely optional. */
+/** "today", "yesterday" or "3 days ago", from an ISO timestamp. */
+export function lastUsed(iso: string | null, nowIso: string): string {
+  if (!iso) {
+    return 'Not used yet';
+  }
+  const days = daysBetween(iso.slice(0, 10), nowIso.slice(0, 10));
+  return days <= 0 ? 'Used today' : days === 1 ? 'Used yesterday' : `Used ${days} days ago`;
+}
+
 export function ShareSection() {
-  const { household, me, notify } = useLedger();
-  const { shared, status, waiting, syncNow } = useSync();
+  const { household, me, allMembers, notify } = useLedger();
+  const { shared, status, waiting, message, signedOut, syncNow } = useSync();
+  const [devices, setDevices] = useState<DeviceView[] | null>(null);
+  const [devicesError, setDevicesError] = useState('');
+  const [inviteNote, setInviteNote] = useState('Invite link (works for 7 days)');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [inviteUrl, setInviteUrl] = useState('');
@@ -35,6 +49,47 @@ export function ShareSection() {
   if (!household || !me) {
     return null;
   }
+
+  const loadDevices = async () => {
+    setDevicesError('');
+    const result = await browserEngine().listDevices();
+    if (result.ok) {
+      setDevices(result.data.devices);
+    } else {
+      setDevicesError(syncErrorMessage(result.reason));
+    }
+  };
+
+  const memberName = (id: string | null) => allMembers.find((m) => m.id === id)?.name ?? 'Someone';
+
+  const signOut = async (device: DeviceView) => {
+    setError('');
+    const result = await browserEngine().removeDevice(device.id);
+    if (result.ok || result.reason === 'not_found') {
+      notify(`Signed out ${memberName(device.memberId)}'s phone. They can rejoin with a new invite.`);
+      await loadDevices();
+    } else {
+      setError(syncErrorMessage(result.reason));
+    }
+  };
+
+  const moveToNewPhone = async (device: DeviceView) => {
+    if (!device.memberId) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const result = await browserEngine().moveInvite(device.memberId);
+    setBusy(false);
+    if (result.ok) {
+      setInviteUrl(fullUrl(result.data.inviteUrl));
+      setInviteNote(
+        `One-time link for ${device.isYou ? 'your' : `${memberName(device.memberId)}'s`} new phone. Opening it signs out the old phone. Works once, for 7 days.`,
+      );
+    } else {
+      setError(syncErrorMessage(result.reason));
+    }
+  };
 
   const fullUrl = (url: string) => (url.startsWith('http') ? url : `${window.location.origin}${url}`);
 
@@ -62,6 +117,7 @@ export function ShareSection() {
     setBusy(false);
     if (result.ok) {
       setInviteUrl(fullUrl(result.data.inviteUrl));
+      setInviteNote('Invite link (works for 7 days)');
     } else {
       setError(syncErrorMessage(result.reason));
     }
@@ -97,6 +153,15 @@ export function ShareSection() {
               {status === 'offline' && `Offline. ${waiting} ${waiting === 1 ? 'change is' : 'changes are'} waiting.`}
               {status === 'error' && 'Sync needs attention.'}
             </p>
+            {signedOut && (
+              <div className="card space-y-2 border-owe p-4">
+                <p className="font-semibold text-owe">Sign in again with a new invite</p>
+                <p className="text-sm">{message}</p>
+                <p className="text-sm text-muted">
+                  Ask a flatmate to tap Invite flatmate in Settings, then open their link on this phone.
+                </p>
+              </div>
+            )}
             <div className="grid gap-2">
               <button type="button" className="btn-primary" disabled={busy} onClick={() => void invite()}>
                 <Icon name="send" size={18} /> {busy ? 'Making a link' : 'Invite flatmate'}
@@ -108,9 +173,69 @@ export function ShareSection() {
           </>
         )}
 
+        {shared && !signedOut && (
+          <details
+            className="card px-4"
+            onToggle={(event) => {
+              if (event.currentTarget.open) {
+                void loadDevices();
+              }
+            }}
+          >
+            <summary className="tap flex cursor-pointer list-none items-center justify-between py-3 font-semibold">
+              Phones signed in
+              <Icon name="chevron" size={16} />
+            </summary>
+            <div aria-live="polite" className="pb-3">
+              {devices === null && !devicesError && <p className="text-sm text-muted">Loading.</p>}
+              {devicesError && (
+                <p role="alert" className="text-sm font-semibold text-owe">
+                  {devicesError}
+                </p>
+              )}
+              <ul className="divide-y divide-line">
+                {(devices ?? []).map((device) => (
+                  <li key={device.id} className="py-2">
+                    <p className="font-semibold">
+                      {memberName(device.memberId)}
+                      {device.isYou ? ' (this phone)' : ''}
+                    </p>
+                    <p className="text-sm text-muted">
+                      {[device.label, lastUsed(device.lastSeenAt, new Date().toISOString())].filter(Boolean).join(' · ')}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {device.memberId && (
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          disabled={busy}
+                          aria-label={`Move ${device.isYou ? 'me' : memberName(device.memberId)} to a new phone`}
+                          onClick={() => void moveToNewPhone(device)}
+                        >
+                          Move to new phone
+                        </button>
+                      )}
+                      {!device.isYou && (
+                        <button
+                          type="button"
+                          className="btn-quiet !text-owe"
+                          aria-label={`Sign out ${memberName(device.memberId)}'s phone`}
+                          onClick={() => void signOut(device)}
+                        >
+                          Sign out
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </details>
+        )}
+
         {inviteUrl && (
           <div className="card space-y-3 p-4">
-            <p className="text-sm font-semibold">Invite link (works for 7 days)</p>
+            <p className="text-sm font-semibold">{inviteNote}</p>
             <p className="break-all rounded-2xl bg-sunken px-3 py-2 text-sm" data-testid="invite-link">
               {inviteUrl}
             </p>
