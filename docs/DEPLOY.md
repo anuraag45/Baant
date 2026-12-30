@@ -92,7 +92,7 @@ Baant can send web push to flatmates' phones: a new expense, a payment to or fro
 
 When `CRON_SECRET` is set in the project, Vercel sends `Authorization: Bearer <CRON_SECRET>` on each cron call. The endpoint answers 401 for a missing or wrong secret, and also when `CRON_SECRET` is not set on the server. Cron only runs on production deployments. The Hobby plan allows one run a day, which is what this schedule uses.
 
-Each reminder is recorded in the database before it is sent, so it goes out once per window: a bill once per due date per phone, and the "you owe" nudge at most once a week per phone. Running the job twice, or two overlapping runs, does not send duplicates. A reminder that fails to send because the push service had a temporary error is not retried in the same window.
+Each reminder is recorded in the database before it is sent, so it goes out once per window: a bill once per due date per phone, and the "you owe" nudge at most once a week per phone. Running the job twice, or two overlapping runs, does not send duplicates. If a send fails (a 5xx or a timeout from the push service), the record is released and the next run tries that reminder again. A phone whose push service says it is gone, or whose stored keys can never be used, is removed instead.
 
 Phones whose subscription the push service reports as gone (HTTP 404 or 410) are removed automatically.
 
@@ -102,11 +102,23 @@ To run the job by hand or from another scheduler (a VPS crontab, GitHub Actions)
 curl -s -H "Authorization: Bearer $CRON_SECRET" https://your-app/api/cron/reminders
 ```
 
-The answer is `{"ok":true,"data":{"households":1,"sent":2,"pruned":0,"skipped":0}}`.
+The answer is `{"ok":true,"data":{"households":1,"sent":2,"pruned":0,"skipped":0,"failed":0}}`.
 
 ### iPhone
 
 Web push on iPhone only works for an app added to the Home Screen (Share, then Add to Home Screen). Settings tells people this when it detects Safari in a normal tab.
+
+### Who can do what in a household (trust model)
+
+A household is a trusted group of flatmates. Any signed-in phone can read and write every record, list the household's phones and sign out another phone. Baant does not have accounts or roles. The server holds the rules that are cheap and safe to hold, and the rest stays in the app:
+
+- A phone can create a "move to a new phone" invite only for its own person (403 `forbidden` otherwise). To get a lost phone's owner back in, sign that phone out in the devices list and let them join with a normal invite.
+- A sync that removes the pushing phone's own person, or that would leave the household with nobody, is refused with 403 `forbidden`, and none of its records are applied.
+- Removing someone else is allowed from any phone. The "settled up" and "not part of a bill" checks run only in the app, because a server check against a phone with a stale view could block that phone's sync for good. If a flatmate adds an expense offline that includes someone who was removed in the meantime, Home keeps listing that person with a balance so it can be settled.
+- A phone whose token expired (90 days unused) no longer holds its person: a normal invite shows the person as free and replaces the old phone.
+- A browser push endpoint belongs to one phone. Registering it again, even from another household, moves it, because the endpoint is unique and the same browser joining another household is the usual cause. The endpoint URL is the push service's secret, so another household cannot guess it.
+
+If you cannot trust everyone who has an invite link, do not share the link.
 
 ## Health check
 
