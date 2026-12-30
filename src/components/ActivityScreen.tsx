@@ -112,9 +112,14 @@ export function ActivityScreen() {
           <p className="mt-1 text-muted">
             Every expense and payment shows up here. Tap one to fix a typo or delete it. Deletes can always be undone.
           </p>
-          <Link href="/add" className="btn-primary mt-4">
-            <Icon name="plus" size={18} /> Add an expense
-          </Link>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link href="/add" className="btn-primary">
+              <Icon name="plus" size={18} /> Add an expense
+            </Link>
+            <Link href="/import" className="btn-quiet">
+              <Icon name="upload" size={18} /> Import a bank statement
+            </Link>
+          </div>
         </div>
       ) : (
         <>

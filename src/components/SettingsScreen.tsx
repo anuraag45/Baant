@@ -273,6 +273,9 @@ export function SettingsScreen() {
 
       <Section title="Your data" hint="Everything lives on this phone. Back it up before switching phones.">
         <div className="grid gap-2">
+          <Link href="/import" className="btn-quiet">
+            <Icon name="upload" size={18} /> Import a bank statement
+          </Link>
           <button type="button" className="btn-quiet" onClick={() => downloadText(`baant-${today}.csv`, ledgerCsv(state, household.id), 'text/csv;charset=utf-8')}>
             <Icon name="download" size={18} /> Export spreadsheet (CSV)
           </button>
