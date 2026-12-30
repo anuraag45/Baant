@@ -21,8 +21,9 @@ Requires Node 20+ (developed on Node 24, npm 11).
 | `AI_RATE_PER_MIN` | Optional. Gemini calls allowed per IP per minute. Default 10. |
 | `AI_DAILY_LIMIT` | Optional. Gemini calls allowed per day across all users of this server. Default 200. |
 | `AI_CACHE_FILE` | Optional. Path of the AI answer cache. Defaults to `.data/ai-cache.json`. Set `off` for memory only. |
-| `DATABASE_URL` | Optional PostgreSQL URL. When empty, shared households are stored as JSON files in `.data/`. |
-| `APP_ORIGIN` | Public origin used to build invite links. |
+| `DATABASE_URL` | Optional PostgreSQL URL. When empty, shared households are stored in `.data/ledger.json`. When set, Prisma is used instead. |
+| `DATA_DIR` | Optional. Folder for the file adapter. Defaults to `.data/` in the project. |
+| `APP_ORIGIN` | Optional. Public origin used to build invite links, for example `https://baant.example`. Defaults to the address the request came to. |
 
 `.env.local` is git-ignored. Never commit it. `.env.example` holds placeholders only.
 
@@ -34,7 +35,48 @@ npm run typecheck && npm run lint && npm test && npm run build
 
 ## How sharing works
 
-A household lives on your phone first and works fully offline. To share it, create an invite link and send it to your flatmates. Each person opens the link, picks who they are, and sees the same ledger. Records are merged per id, last writer wins by `updatedAt`, so two phones that edit offline converge once they sync. There are no accounts: identity is the member you chose, remembered on that device.
+A household lives on your phone first and works fully offline. Sharing is optional and needs a Baant server only while you sync.
+
+1. Open **Settings, Share with flatmates** and tap **Share this household**. You get an invite link and a **Send on WhatsApp** button. The link works for 7 days and for several people. **Invite flatmate** makes a fresh one later.
+2. Each flatmate opens the link, picks who they are (or adds their name) and lands in the same ledger. A person can be claimed once. Joining replaces any group household already on that phone, after a warning. Friend IOUs stay private on each phone and are never sent.
+3. Home shows a small status chip: **Synced**, **Syncing**, **Offline** with how many changes are waiting, or **Sync error** with **Retry**. Sync runs when you open the app, return to it, get back online, every 30 seconds while it is visible, and a moment after you save something.
+4. Changes made offline stay on the phone and go up later. Records are merged per id, last writer wins by `updatedAt`, and deletes travel as tombstones, so phones that edited offline converge once they sync.
+
+There are no accounts. Identity is the member you chose, tied to a device token kept in that browser. Invite and device tokens are random 128-bit values and the server stores only their SHA-256 hashes. Without a server (or when sharing is off) nothing changes: the app is fully local.
+
+API (all JSON, no personal data is logged): `POST /api/households`, `POST /api/invites`, `POST /api/invites/peek`, `POST /api/invites/redeem`, `GET|POST /api/sync` with `Authorization: Bearer <device token>`. Requests are limited to 1 MB and 500 records.
+
+### Storage
+
+| Situation | Storage |
+| --- | --- |
+| `DATABASE_URL` unset (default) | `.data/ledger.json`, written atomically (temp file and rename) behind an in-process lock. Git-ignored. |
+| `DATABASE_URL` set | PostgreSQL through Prisma. Money columns are `BigInt` paise. |
+
+```bash
+npx prisma generate        # builds the client; needs no database (also runs on npm install)
+npx prisma migrate dev     # local development: creates and applies a migration
+npx prisma migrate deploy  # production: applies committed migrations
+npx prisma db push         # quick start without migration files
+```
+
+`npm run db:generate`, `db:migrate:dev` and `db:migrate` run the same commands. Try the whole flow without a browser: start the app, then `node scripts/sync-smoke.mjs http://localhost:3000`.
+
+## Deploy
+
+- **A VPS or your own machine.** `npm run build && npm start`. The default file adapter works, keep `.data/` on a persistent disk and back it up. One server process only.
+- **Vercel.** Add `GEMINI_API_KEY` and `GEMINI_MODEL`, and for sharing add a PostgreSQL `DATABASE_URL` (Neon, Supabase and similar). Run `npx prisma migrate deploy` (or `db push`) against it once. The file adapter is not for serverless: without `DATABASE_URL` on Vercel the sharing routes answer "not set up on this server" and the app stays fully local. Set `APP_ORIGIN` to your public URL so invite links are right.
+- The in-memory AI cache and rate limits are per instance, which is fine for a household-sized app.
+
+## Known limits
+
+- No push notifications. Others see your change when they open the app, return to it, or on the 30 second refresh.
+- A UPI link opens the payment app but cannot confirm payment. You always tap **Mark as settled**.
+- Free-tier Gemini is rate limited. Local parsing covers common messages, and receipt photos need the API.
+- Last writer wins by each phone's clock, per record. If two people edit the same expense offline, the later edit is kept.
+- A person can be claimed once. If someone loses their phone they rejoin under a new name through a fresh link.
+- The Prisma repo is tested with a mocked client, not against a live database in this repository's CI.
+- INR only.
 
 ## Paste anything, scan a receipt
 
@@ -57,4 +99,7 @@ Limits that keep the free tier safe:
 ## Layout
 
 - `src/lib/core`: paise-exact money, dates, splits, UPI and WhatsApp links, CSV. Pure and unit tested.
-- `docs/PLAN.md`: product plan, data model, module map, build order.
+- `src/lib/ledger`: model, local store, selectors, recurring bills, merge, and the sync engine (`sync.ts`).
+- `src/lib/server`: file and Prisma repos, tokens, request validation, API handlers.
+- `prisma/schema.prisma`: optional PostgreSQL schema.
+- `docs/PLAN.md`: product plan, data model, module map, build order, status of done and not done.

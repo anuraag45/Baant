@@ -81,7 +81,33 @@ Personal budgets, account balances and net worth, financial health score, spendi
 ## Known limits
 
 - Greedy settle-up gives a valid but not always minimal set of transfers.
-- Sync is last writer wins per record. Two people editing the same expense offline keep only the later edit.
-- No accounts, so a lost device token means rejoining through the invite link.
+- Sync is last writer wins per record, decided by each phone's clock. Two people editing the same expense offline keep only the later edit, and a phone with a badly wrong clock can win or lose unfairly.
+- No accounts, so a lost device token means rejoining through a fresh invite link. A person who already joined cannot be claimed again, so the old entry stays "Already joined" and the person joins as a new name.
+- Soft-deleted records are purged from a phone after 30 days. A phone that was offline longer than that and still holds the live copy can bring a deleted expense back.
+- No push notifications. Flatmates see changes when they open the app, return to it, or the 30 second refresh runs.
+- A UPI link opens the payment app but cannot confirm that the payment happened. Settling is always a manual "Mark as settled".
 - Gemini free tier is rate limited. Local parsing covers the common cases, and image reading needs the API.
 - Amounts are INR only.
+- The file adapter is for one server process (a laptop, a VPS). It is not for serverless hosting such as Vercel, where the disk is read-only or discarded. On Vercel without `DATABASE_URL` sharing answers "not set up on this server" and the app stays local.
+- Invite and sync endpoints have a small in-memory rate limit per IP (30 unauthenticated calls a minute), which is per process, not shared across instances.
+- Joining replaces the group household that is on that phone. The join page warns first and friend IOUs are kept.
+- The Prisma adapter is covered by mapping tests with a mocked client. It has not been run against a live PostgreSQL in this build.
+
+## Status
+
+Done:
+
+- Phase 1, scaffold and money core: Next.js 15, strict TypeScript, Tailwind, Vitest, ported Hisaab money logic with tests.
+- Phase 2, ledger: model, versioned local store with unreadable-data backup, selectors, recurring bills with catch-up, merge with tombstones, Indian categorizer, statement import logic.
+- Phase 3, app UI: onboarding with sample data, Home, quick add keypad, settle on UPI and WhatsApp nudge, bills, activity with undo and recently deleted, recap, settings, backup and restore, CSV export, PWA.
+- Phase 4, AI: local parser first, Gemini REST client with cache, rate limits and input caps, receipt scan, friendlier recap, graceful fallbacks.
+- Phase 5, sharing: Prisma schema (BigInt paise) and PostgreSQL repo, file repo in `.data/` as the default, hashed 128-bit invite and device tokens with 7 day expiry and single or multi use, create, invite, peek, redeem and sync API routes with zod validation and size limits, sync engine with a persistent offline queue, status chip (Synced, Syncing, Offline, Sync error with Retry), "Share with flatmates" and WhatsApp invite in Settings, join page with member picker, two- and three-phone convergence tests against the file repo, and a two-client smoke script.
+
+Not done:
+
+- Statement import screen. The reconciliation logic and tests exist in `src/lib/core/statementImport.ts` but no UI uses it.
+- Swipe to delete. Delete is a tap with Undo.
+- Live PostgreSQL run of the Prisma repo (no database was available).
+- Member removal, and a way to move a joined person to a new phone without a new invite.
+- Push notifications and background sync when the app is closed.
+- End-to-end browser test of the join flow across two real browsers.
