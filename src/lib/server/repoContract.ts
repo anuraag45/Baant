@@ -206,6 +206,10 @@ export function describeRepoContract(make: () => Promise<RepoHarness>): void {
     expect(all.members).toHaveLength(3);
   });
 
+  it('answers a ping', async () => {
+    await expect(repo.ping()).resolves.toBeUndefined();
+  });
+
   it('stores large amounts exactly', async () => {
     await setup();
     const big = 9_000_000_000_000;

@@ -72,6 +72,8 @@ export interface LedgerRepo {
   getRecords(householdId: string, since: number): Promise<RecordsPage>;
   /** Merges records with last-writer-wins and tombstones. Returns how many actually changed. */
   upsertRecords(householdId: string, records: LedgerRecords, now: string): Promise<{ changed: number; cursor: number }>;
+  /** Cheap liveness check for /api/health. Throws when storage cannot be reached. */
+  ping(): Promise<void>;
 }
 
 export class SharingUnavailableError extends Error {

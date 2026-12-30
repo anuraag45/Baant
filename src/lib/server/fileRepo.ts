@@ -73,6 +73,11 @@ export class FileRepo implements LedgerRepo {
     this.file = path.join(path.resolve(dir), FILE_NAME);
   }
 
+  async ping(): Promise<void> {
+    await fs.mkdir(path.dirname(this.file), { recursive: true });
+    await fs.access(path.dirname(this.file), fs.constants.R_OK | fs.constants.W_OK);
+  }
+
   private async read(): Promise<Db> {
     try {
       const parsed = JSON.parse(await fs.readFile(this.file, 'utf8')) as Db;

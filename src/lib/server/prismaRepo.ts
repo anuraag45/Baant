@@ -185,6 +185,10 @@ export class PrismaRepo implements LedgerRepo {
     });
   }
 
+  async ping(): Promise<void> {
+    await this.db.$queryRaw`SELECT 1`;
+  }
+
   async removeDevice(deviceId: string): Promise<void> {
     await this.db.device.deleteMany({ where: { id: deviceId } });
   }
