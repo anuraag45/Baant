@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import type { LedgerRecords } from '@/lib/ledger/model';
+import type { LedgerRecords, Member } from '@/lib/ledger/model';
+import { pickNewer } from '@/lib/ledger/merge';
 import type { Limiter } from './limiter';
 import { SharingUnavailableError, type DeviceInfo, type DeviceListItem, type LedgerRepo } from './repo';
 import { MAX_BODY_BYTES, belongsTo, idSchema, recordsSchema } from './schema';
@@ -22,6 +23,7 @@ export type Failure =
   | 'used'
   | 'member_taken'
   | 'unknown_member'
+  | 'forbidden'
   | 'clock_skew'
   | 'bad_reference'
   | 'rate_limited'
@@ -57,6 +59,7 @@ const STATUS: Record<Failure, number> = {
   used: 410,
   member_taken: 409,
   unknown_member: 400,
+  forbidden: 403,
   clock_skew: 400,
   bad_reference: 400,
   rate_limited: 429,
@@ -225,6 +228,11 @@ export function handleCreateInvite(authHeader: string | null, body: unknown, dep
     const now = nowIso(deps);
     const move = parsed.data.moveMemberId;
     if (move !== undefined) {
+      // Trust model: a phone may move only its own person. To get someone else back in, sign their
+      // phone out in the devices list and let them join with a normal invite.
+      if (move !== device.memberId) {
+        return fail('forbidden');
+      }
       const { records } = await deps.repo.getRecords(device.householdId, 0);
       if (!records.members.some((m) => m.id === move && m.deletedAt === undefined)) {
         return fail('unknown_member');
@@ -329,6 +337,28 @@ export function handleRedeem(body: unknown, deps: Deps): Promise<Reply<RedeemDat
 
 // ---------- sync ----------
 
+/**
+ * The cheap member-removal rules the server can hold without a stale view of the ledger:
+ * a phone cannot remove its own person (that is what Stop sharing is for), and a household
+ * keeps at least one person. Whether the person is settled up is only checked on the phone,
+ * because a server check against a lagging phone would block that phone's sync for good.
+ */
+function removalAllowed(device: DeviceInfo, current: Member[], pushed: Member[]): boolean {
+  if (!pushed.some((m) => m.deletedAt !== undefined)) {
+    return true;
+  }
+  if (pushed.some((m) => m.id === device.memberId && m.deletedAt !== undefined)) {
+    return false;
+  }
+  const merged = new Map(current.map((m) => [m.id, m]));
+  for (const m of pushed) {
+    const existing = merged.get(m.id);
+    merged.set(m.id, existing ? pickNewer(existing, m) : m);
+  }
+  const live = (list: Iterable<Member>) => [...list].filter((m) => m.deletedAt === undefined).length;
+  return live(current) === 0 || live(merged.values()) > 0;
+}
+
 const syncBody = z.object({
   since: z.number().int().min(0).default(0),
   records: z.unknown().optional(),
@@ -370,6 +400,9 @@ export function handleSync(authHeader: string | null, body: unknown, deps: Deps)
       const current = await deps.repo.getRecords(device.householdId, 0);
       if (!referencesKnownMembers(current.records.members.map((m) => m.id), pushed)) {
         return fail('bad_reference');
+      }
+      if (!removalAllowed(device, current.records.members, pushed.members)) {
+        return fail('forbidden');
       }
       await deps.repo.upsertRecords(device.householdId, pushed, now);
       if (deps.push) {

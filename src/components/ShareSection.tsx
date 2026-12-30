@@ -84,7 +84,7 @@ export function ShareSection() {
     if (result.ok) {
       setInviteUrl(fullUrl(result.data.inviteUrl));
       setInviteNote(
-        `One-time link for ${device.isYou ? 'your' : `${memberName(device.memberId)}'s`} new phone. Opening it signs out the old phone. Works once, for 7 days.`,
+        `One-time link for your new phone. Opening it signs out the old phone. Works once, for 7 days.`,
       );
     } else {
       setError(syncErrorMessage(result.reason));
@@ -204,12 +204,12 @@ export function ShareSection() {
                       {[device.label, lastUsed(device.lastSeenAt, new Date().toISOString())].filter(Boolean).join(' · ')}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {device.memberId && (
+                      {device.memberId && device.isYou && (
                         <button
                           type="button"
                           className="btn-quiet"
                           disabled={busy}
-                          aria-label={`Move ${device.isYou ? 'me' : memberName(device.memberId)} to a new phone`}
+                          aria-label="Move me to a new phone"
                           onClick={() => void moveToNewPhone(device)}
                         >
                           Move to new phone

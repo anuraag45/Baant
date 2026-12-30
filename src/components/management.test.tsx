@@ -303,6 +303,15 @@ describe('phones signed in', () => {
     expect(JSON.parse(String(invite[1].body))).toEqual({ moveMemberId: flat.me });
   });
 
+  it('offers Move to new phone only for this phone, never for a flatmate\'s', async () => {
+    const { list } = sharedSetup();
+    fetchMock.mockImplementation(async () => json({ ok: true, data: { devices: list } }));
+    renderShare();
+    fireEvent.click(screen.getByText('Phones signed in'));
+    expect(await screen.findByRole('button', { name: 'Move me to a new phone' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /to a new phone/ })).toHaveLength(1);
+  });
+
   it('shows a plain message when the list cannot load', async () => {
     sharedSetup();
     fetchMock.mockResolvedValue(json({ ok: false, reason: 'rate_limited' }, 429));

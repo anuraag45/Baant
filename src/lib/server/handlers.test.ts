@@ -290,10 +290,45 @@ describe('removing a member', () => {
   });
 });
 
+describe('removing people through sync', () => {
+  const gone = (id: string, name: string, when: number) => ({ ...member(id, name), updatedAt: at(when), deletedAt: at(when) });
+
+  it('refuses a push that removes the pushing phone\'s own person, and applies nothing from it', async () => {
+    const { aman, riya } = await twoPhones();
+    clock = 5;
+    const reply = await handleSync(bearer(aman), { records: records({ members: [gone('m1', 'Aman', 5)], expenses: [expense('e1', 1000, at(5))] }) }, deps);
+    expect(reply).toMatchObject({ status: 403, body: { ok: false, reason: 'forbidden' } });
+    const pulled = await handleSync(bearer(riya), { since: 0 }, deps);
+    if (!pulled.body.ok) throw new Error('pull failed');
+    expect(pulled.body.data.records.members.find((m) => m.id === 'm1')?.deletedAt).toBeUndefined();
+    expect(pulled.body.data.records.expenses).toHaveLength(0);
+    expect((await handleSync(bearer(aman), {}, deps)).status).toBe(200);
+  });
+
+  it('lets a phone remove someone else, which signs that phone out', async () => {
+    const { aman, riya } = await twoPhones();
+    clock = 5;
+    expect((await handleSync(bearer(aman), { records: records({ members: [gone('m2', 'Riya', 5)] }) }, deps)).status).toBe(200);
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(401);
+  });
+
+  it('keeps at least one person in the household', async () => {
+    // A device with no person of its own (a household shared before it had one).
+    const made = await handleCreateHousehold({ householdId: 'h1', name: 'Flat 4B' }, deps);
+    if (!made.body.ok) throw new Error('create failed');
+    const token = bearer(made.body.data.deviceToken);
+    await handleSync(token, { records: records({ households: [house()], members: [member('m1', 'Aman'), member('m2', 'Riya')] }) }, deps);
+    clock = 5;
+    const all = await handleSync(token, { records: records({ members: [gone('m1', 'Aman', 5), gone('m2', 'Riya', 5)] }) }, deps);
+    expect(all).toMatchObject({ status: 403, body: { ok: false, reason: 'forbidden' } });
+    expect((await handleSync(token, { records: records({ members: [gone('m1', 'Aman', 5)] }) }, deps)).status).toBe(200);
+  });
+});
+
 describe('moving to a new phone', () => {
   it('makes a one-time invite that signs the old phone out when it is used', async () => {
-    const { aman, riya } = await twoPhones();
-    const made = await handleCreateInvite(bearer(aman), { moveMemberId: 'm2' }, deps);
+    const { riya } = await twoPhones();
+    const made = await handleCreateInvite(bearer(riya), { moveMemberId: 'm2' }, deps);
     if (!made.body.ok) throw new Error('no invite');
     const peek = await handlePeekInvite({ token: made.body.data.inviteToken }, deps);
     expect(peek.body).toMatchObject({ ok: true, data: { moveMemberId: 'm2' } });
@@ -309,12 +344,22 @@ describe('moving to a new phone', () => {
 
   it('refuses a move invite for someone who is not in the household', async () => {
     const { aman } = await twoPhones();
-    expect((await handleCreateInvite(bearer(aman), { moveMemberId: 'ghost' }, deps)).body).toEqual({ ok: false, reason: 'unknown_member' });
+    expect((await handleCreateInvite(bearer(aman), { moveMemberId: 'ghost' }, deps)).body).toEqual({ ok: false, reason: 'forbidden' });
+  });
+
+  it('lets a phone move only its own person', async () => {
+    const { aman, riya } = await twoPhones();
+    const other = await handleCreateInvite(bearer(aman), { moveMemberId: 'm2' }, deps);
+    expect(other).toMatchObject({ status: 403, body: { ok: false, reason: 'forbidden' } });
+    // Nothing was created, and Riya's phone still works.
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(200);
+    expect((await handleListDevices(bearer(aman), deps)).body).toMatchObject({ ok: true, data: { devices: [{ memberId: 'm1' }, { memberId: 'm2' }] } });
+    expect((await handleCreateInvite(bearer(aman), { moveMemberId: 'm1' }, deps)).body.ok).toBe(true);
   });
 
   it('cannot be used to join as a new person or as someone else', async () => {
-    const { aman } = await twoPhones();
-    const made = await handleCreateInvite(bearer(aman), { moveMemberId: 'm2' }, deps);
+    const { riya } = await twoPhones();
+    const made = await handleCreateInvite(bearer(riya), { moveMemberId: 'm2' }, deps);
     if (!made.body.ok) throw new Error('no invite');
     const token = made.body.data.inviteToken;
     expect((await handleRedeem({ token, newMemberName: 'Sam' }, deps)).body).toEqual({ ok: false, reason: 'invalid_invite' });
