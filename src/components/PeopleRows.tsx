@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react';
 import { Avatar } from './people';
 import { Icon } from './Icon';
 import type { SettleTarget } from './SettleSheet';
+import { useT } from './useT';
 
 export function PersonRow({
   member,
@@ -27,6 +28,7 @@ export function PersonRow({
   onSettle: (target: SettleTarget) => void;
 }) {
   const prefs = useSyncExternalStore(subscribePrefs, getPrefs, getServerPrefs);
+  const t = useT();
   const owesMe = paise > 0;
   const iOwe = paise < 0;
   const amount = formatMoney(Math.abs(paise));
@@ -65,7 +67,7 @@ export function PersonRow({
         >
           {owesMe && <Icon name="arrowDown" size={14} />}
           {iOwe && <Icon name="arrowUp" size={14} />}
-          {owesMe ? `owes you ${amount}` : iOwe ? `you owe ${amount}` : 'settled up'}
+          {owesMe ? t('row.owesYou', { amount }) : iOwe ? t('row.youOwe', { amount }) : t('row.settledUp')}
         </p>
         </div>
       </Link>
@@ -79,7 +81,7 @@ export function PersonRow({
               aria-label={`Nudge ${member.name} on WhatsApp`}
               className="tap inline-flex items-center gap-1 rounded-full px-3 text-sm font-semibold text-accent-ink"
             >
-              <Icon name="send" size={16} /> Nudge
+              <Icon name="send" size={16} /> {t('row.nudge')}
             </a>
           )}
           {upiHref ? (
@@ -89,7 +91,7 @@ export function PersonRow({
               className="btn-primary !px-4 !py-2 text-sm"
               onClick={() => onSettle(target)}
             >
-              Settle
+              {t('row.settle')}
             </a>
           ) : (
             <button
@@ -98,7 +100,7 @@ export function PersonRow({
               className="btn-primary !px-4 !py-2 text-sm"
               onClick={() => onSettle(target)}
             >
-              Settle
+              {t('row.settle')}
             </button>
           )}
         </div>

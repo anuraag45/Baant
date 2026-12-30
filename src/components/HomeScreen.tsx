@@ -18,6 +18,7 @@ import { PersonRow } from './PeopleRows';
 import { SettlePlan } from './SettlePlan';
 import { SettleSheet, type SettleTarget } from './SettleSheet';
 import { SyncChip } from './SyncChip';
+import { useT } from './useT';
 
 export function dueText(daysUntil: number): string {
   if (daysUntil < 0) {
@@ -32,6 +33,7 @@ export function dueText(daysUntil: number): string {
 export function HomeScreen() {
   const { state, household, members, allMembers, me, today } = useLedger();
   const [settling, setSettling] = useState<SettleTarget | null>(null);
+  const t = useT();
   if (!household || !me) {
     return null;
   }
@@ -59,24 +61,24 @@ export function HomeScreen() {
     summary.status === 'get'
       ? {
           icon: 'arrowDown' as const,
-          kicker: 'You get',
+          kicker: t('home.get'),
           amount: formatCompact(summary.netPaise),
-          line: `${balances.filter((b) => b.paise > 0).length === 1 ? 'One flatmate owes' : 'Flatmates owe'} you in total.`,
+          line: t(balances.filter((b) => b.paise > 0).length === 1 ? 'home.getLine.one' : 'home.getLine.many'),
           tone: 'bg-get-soft text-get',
         }
       : summary.status === 'owe'
         ? {
             icon: 'arrowUp' as const,
-            kicker: 'You owe',
+            kicker: t('home.owe'),
             amount: formatCompact(-summary.netPaise),
-            line: 'Settle up when you can. One tap below.',
+            line: t('home.oweLine'),
             tone: 'bg-owe-soft text-owe',
           }
         : {
             icon: 'smile' as const,
-            kicker: 'All settled',
+            kicker: t('home.settled'),
             amount: formatMoney(0),
-            line: hasExpenses ? 'Nobody owes anybody. Nice.' : 'Nothing logged yet.',
+            line: hasExpenses ? t('home.settledLine') : t('home.nothingYet'),
             tone: 'bg-sunken text-ink',
           };
 
@@ -119,7 +121,7 @@ export function HomeScreen() {
       ) : (
         <section aria-labelledby="people-heading" className="mt-6">
           <h2 id="people-heading" className="mb-1 font-display text-xl font-semibold">
-            Who owes whom
+            {t('home.whoOwes')}
           </h2>
           <ul className="divide-y divide-line">
             {balances.map((b) => (
@@ -163,7 +165,7 @@ export function HomeScreen() {
       {due.length > 0 && (
         <section aria-labelledby="due-heading" className="mt-6">
           <h2 id="due-heading" className="mb-2 font-display text-xl font-semibold">
-            Due soon
+            {t('home.dueSoon')}
           </h2>
           <ul className="-mx-5 flex snap-x gap-3 overflow-x-auto px-5 pb-1">
             {due.map(({ recurring, daysUntil }) => (
@@ -187,11 +189,11 @@ export function HomeScreen() {
       <section aria-labelledby="recent-heading" className="mt-6">
         <div className="flex items-center justify-between">
           <h2 id="recent-heading" className="font-display text-xl font-semibold">
-            Latest
+            {t('home.latest')}
           </h2>
           {recent.length > 0 && (
             <Link href="/activity" className="btn-text">
-              See all <Icon name="chevron" size={14} />
+              {t('home.seeAll')} <Icon name="chevron" size={14} />
             </Link>
           )}
         </div>

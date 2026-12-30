@@ -2,18 +2,21 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import type { MessageKey } from '@/lib/i18n';
 import { Icon, type IconName } from './Icon';
+import { useT } from './useT';
 
-const LEFT: { href: string; label: string; icon: IconName }[] = [
-  { href: '/', label: 'Home', icon: 'home' },
-  { href: '/bills', label: 'Bills', icon: 'calendar' },
+const LEFT: { href: string; label: MessageKey; icon: IconName }[] = [
+  { href: '/', label: 'tab.home', icon: 'home' },
+  { href: '/bills', label: 'tab.bills', icon: 'calendar' },
 ];
-const RIGHT: { href: string; label: string; icon: IconName }[] = [
-  { href: '/activity', label: 'Activity', icon: 'list' },
-  { href: '/recap', label: 'Recap', icon: 'chart' },
+const RIGHT: { href: string; label: MessageKey; icon: IconName }[] = [
+  { href: '/activity', label: 'tab.activity', icon: 'list' },
+  { href: '/recap', label: 'tab.recap', icon: 'chart' },
 ];
 
-function Tab({ href, label, icon, active }: { href: string; label: string; icon: IconName; active: boolean }) {
+function Tab({ href, label, icon, active }: { href: string; label: MessageKey; icon: IconName; active: boolean }) {
+  const t = useT();
   return (
     <Link
       href={href}
@@ -29,13 +32,14 @@ function Tab({ href, label, icon, active }: { href: string; label: string; icon:
       >
         <Icon name={icon} size={22} />
       </span>
-      {label}
+      {t(label)}
     </Link>
   );
 }
 
 export function TabBar() {
   const pathname = usePathname();
+  const t = useT();
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
   return (
     <nav
@@ -49,7 +53,7 @@ export function TabBar() {
         <div className="flex flex-1 justify-center">
           <Link
             href="/add"
-            aria-label="Add expense"
+            aria-label={t('tab.add')}
             className="-mt-6 mb-1 flex h-16 w-16 items-center justify-center rounded-full bg-accent text-on-accent shadow-fab transition-transform active:scale-95"
           >
             <Icon name="plus" size={30} strokeWidth={2.6} />

@@ -225,8 +225,8 @@ export function SettingsScreen() {
             </button>
           ))}
         </div>
-        <p className="label mt-4">Nudge message language</p>
-        <div role="group" aria-label="Nudge language" className="flex gap-2">
+        <p className="label mt-4">Language (screens and nudges)</p>
+        <div role="group" aria-label="Language" className="flex gap-2">
           {(
             [
               ['english', 'English'],

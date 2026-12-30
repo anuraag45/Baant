@@ -6,6 +6,7 @@ import { ExpenseComposer } from '@/components/ExpenseComposer';
 import { HomeScreen } from '@/components/HomeScreen';
 import { PersonScreen } from '@/components/PersonScreen';
 import { addSettlement } from '@/lib/ledger/actions';
+import { setPrefs } from '@/lib/prefs';
 import { addConflicts, clearConflicts } from '@/lib/ledger/conflicts';
 import { getState } from '@/lib/ledger/store';
 import { renderInLedger, resetStore, seedFlat, spend, TODAY } from '@/test/helpers';
@@ -251,5 +252,18 @@ describe('Sync conflict note', () => {
     fireEvent.click(screen.getByRole('button', { name: /dismiss note about veggies/i }));
     expect(screen.queryByText(/Your edit was replaced/)).not.toBeInTheDocument();
     clearConflicts();
+  });
+});
+
+describe('Hinglish labels', () => {
+  it('switches Home copy with the language pref and back', () => {
+    seedFlat((s, f) => spend(s, f, 400, f.me));
+    setPrefs({ nudgeLanguage: 'hinglish' });
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByText('Tumhe milenge')).toBeInTheDocument();
+    expect(screen.getByText('Kaun kisko dega')).toBeInTheDocument();
+    expect(screen.getAllByText('tumhe dega ₹100', { selector: 'p' })).toHaveLength(3);
+    act(() => setPrefs({ nudgeLanguage: 'english' }));
+    expect(screen.getByText('You get')).toBeInTheDocument();
   });
 });

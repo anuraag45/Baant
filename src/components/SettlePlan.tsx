@@ -6,10 +6,12 @@ import { suggestedTransfers } from '@/lib/ledger/selectors';
 import { Icon } from './Icon';
 import { useLedger } from './LedgerProvider';
 import { personName } from './people';
+import { useT } from './useT';
 
 /** The fewest payments that clear the whole flat. Hidden when one payment or none would do. */
 export function SettlePlan() {
   const { state, household, allMembers, me, commit, today } = useLedger();
+  const t = useT();
   if (!household || !me) {
     return null;
   }
@@ -23,7 +25,7 @@ export function SettlePlan() {
   return (
     <section aria-labelledby="plan-heading" className="card mt-6 p-5">
       <h2 id="plan-heading" className="font-display text-xl font-semibold">
-        Settle everything in {transfers.length} payments
+        {t('home.plan', { n: transfers.length })}
       </h2>
       <p className="mt-1 text-sm text-muted">The fewest payments that clear the whole flat.</p>
       <ul className="mt-2 divide-y divide-line">
