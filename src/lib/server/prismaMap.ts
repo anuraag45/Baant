@@ -100,6 +100,7 @@ export type ExpenseRow = {
   categoryId: string;
   source: string;
   recurringId: Nullable<string>;
+  importKey: Nullable<string>;
   createdAt: string;
   updatedAt: string;
   deletedAt: Nullable<string>;
@@ -117,6 +118,7 @@ export function expenseToRow(r: Expense, rev: number) {
     categoryId: r.categoryId,
     source: r.source,
     recurringId: r.recurringId ?? null,
+    importKey: r.importKey ?? null,
     rev,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -145,6 +147,7 @@ export function expenseFromRow(row: ExpenseRow): Expense {
     categoryId: row.categoryId as Expense['categoryId'],
     source: row.source as Expense['source'],
     ...opt('recurringId', row.recurringId),
+    ...opt('importKey', row.importKey),
   } as Expense;
 }
 

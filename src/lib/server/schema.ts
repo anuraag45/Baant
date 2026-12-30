@@ -55,6 +55,7 @@ const expense = z
     categoryId: category,
     source: z.enum(['manual', 'ai', 'import', 'recurring']),
     recurringId: id.optional(),
+    importKey: id.optional(),
   })
   .refine((e) => e.shares.reduce((sum, s) => sum + s.paise, 0) === e.amountPaise, {
     message: 'Shares must add up to the amount.',

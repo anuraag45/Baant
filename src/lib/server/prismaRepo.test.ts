@@ -16,7 +16,7 @@ import type { Recurring, Settlement } from '@/lib/ledger/model';
 
 describe('prisma mapping', () => {
   it('stores money as BigInt paise and round trips an expense', () => {
-    const e = expense('e1', 12_345, at(1), { recurringId: 'r1' });
+    const e = expense('e1', 12_345, at(1), { recurringId: 'r1', importKey: 'imp:2025-06-01:1000:abc:1', source: 'import' });
     const row = expenseToRow(e, 7);
     expect(row.amountPaise).toBe(12_345n);
     expect(row.rev).toBe(7);
@@ -29,6 +29,7 @@ describe('prisma mapping', () => {
     const back = expenseFromRow({ ...expenseToRow(e, 1), shares: sharesToRows(e) });
     expect(back.deletedAt).toBe(at(2));
     expect('recurringId' in back).toBe(false);
+    expect('importKey' in back).toBe(false);
   });
 
   it('round trips settlements and recurring bills', () => {

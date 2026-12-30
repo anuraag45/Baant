@@ -57,6 +57,8 @@ export type Expense = {
   categoryId: CategoryId;
   source: ExpenseSource;
   recurringId?: string;
+  /** Set on expenses added from a bank statement, so importing the same line again is spotted. */
+  importKey?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;

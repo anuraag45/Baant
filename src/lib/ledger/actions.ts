@@ -208,6 +208,7 @@ export type ExpenseInput = {
   categoryId: CategoryId;
   source?: ExpenseSource;
   recurringId?: string;
+  importKey?: string;
 };
 
 export function addExpense(
@@ -232,6 +233,7 @@ export function addExpense(
     categoryId: input.categoryId,
     source: input.source ?? 'manual',
     ...(input.recurringId ? { recurringId: input.recurringId } : {}),
+    ...(input.importKey ? { importKey: input.importKey } : {}),
     createdAt: now,
     updatedAt: now,
   };

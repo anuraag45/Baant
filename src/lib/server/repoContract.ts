@@ -89,6 +89,15 @@ export function describeRepoContract(make: () => Promise<RepoHarness>): void {
     expect(delta.records.expenses[0]?.deletedAt).toBe(at(2));
   });
 
+  it('keeps the importKey of an imported expense', async () => {
+    await setup();
+    const imported = expense('e1', 1000, at(1), { source: 'import', importKey: 'imp:2025-06-01:1000:abc:1' });
+    await repo.upsertRecords('h1', records({ expenses: [imported, expense('e2', 500, at(1))] }), at(1));
+    const { records: all } = await repo.getRecords('h1', 0);
+    expect(all.expenses.find((e) => e.id === 'e1')).toEqual(imported);
+    expect(all.expenses.find((e) => e.id === 'e2')).not.toHaveProperty('importKey');
+  });
+
   it('serializes overlapping writes without losing any', async () => {
     await setup();
     await Promise.all(
