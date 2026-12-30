@@ -36,7 +36,15 @@ export function vapidFromEnv(env: Record<string, string | undefined> = process.e
   const publicKey = env.VAPID_PUBLIC_KEY?.trim();
   const privateKey = env.VAPID_PRIVATE_KEY?.trim();
   const subject = env.VAPID_SUBJECT?.trim();
-  if (!publicKey || !privateKey || !subject || !/^(mailto:|https:\/\/)/.test(subject)) {
+  // Real P-256 keys in base64url (65 and 32 bytes). Placeholders from .env.example do not pass.
+  if (
+    !publicKey ||
+    !privateKey ||
+    !subject ||
+    !/^[A-Za-z0-9_-]{87}$/.test(publicKey) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(privateKey) ||
+    !/^(mailto:|https:\/\/)/.test(subject)
+  ) {
     return null;
   }
   return { publicKey, privateKey, subject };

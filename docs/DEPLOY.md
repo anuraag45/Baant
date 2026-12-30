@@ -25,6 +25,8 @@ The server picks storage at start: `DATABASE_URL` set means PostgreSQL through P
 | `AI_RATE_PER_MIN` | No | Gemini calls per IP per minute. Default 10. |
 | `AI_DAILY_LIMIT` | No | Gemini calls per day across the server. Default 200. |
 | `AI_CACHE_FILE` | No | AI answer cache path. Default `.data/ai-cache.json`. Use `off` on serverless. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | For notifications | Web push keys. Without all three, notifications are off and Settings says so. See "Notifications and reminders". |
+| `CRON_SECRET` | For reminders | Protects `GET /api/cron/reminders`. With no value the endpoint refuses every call. |
 | `DATA_DIR` | No | Folder for the file store. Default `.data/`. |
 | `ALLOW_FILE_STORE` | No | `1` lets the file store run on a serverless host. Leave unset. |
 
@@ -61,6 +63,50 @@ npm start                   # PORT=3000 by default
 ```
 
 Run one process when using the file store, keep `.data/` on a persistent disk and back it up. With PostgreSQL you can run several processes.
+
+## Notifications and reminders
+
+Baant can send web push to flatmates' phones: a new expense, a payment to or from you, a bill due within 2 days, and money you have owed for 7 or more days. Notification text never includes rupee amounts unless the person turns on "Show amounts" in Settings. Everything is optional. With no VAPID keys the app works as before and Settings explains that notifications are off.
+
+1. Generate a VAPID key pair on your machine. The script appends it to `.env.local` and prints only the public key:
+
+   ```bash
+   npm run vapid -- mailto:you@example.com
+   ```
+
+2. For production, copy the three values from `.env.local` into your host's environment settings (Vercel: Project Settings, Environment Variables). Never commit them and never paste the private key into chat or issues:
+   - `VAPID_PUBLIC_KEY`
+   - `VAPID_PRIVATE_KEY`
+   - `VAPID_SUBJECT` (a `mailto:` or `https://` contact)
+
+   Changing the keys later invalidates every existing subscription. People then turn notifications off and on again in Settings.
+3. Add `CRON_SECRET`, any long random string, for example the output of `openssl rand -hex 32`.
+
+### Vercel Cron
+
+`vercel.json` schedules one call a day to `GET /api/cron/reminders` at 02:30 UTC, which is 08:00 in India:
+
+```json
+{ "crons": [{ "path": "/api/cron/reminders", "schedule": "30 2 * * *" }] }
+```
+
+When `CRON_SECRET` is set in the project, Vercel sends `Authorization: Bearer <CRON_SECRET>` on each cron call. The endpoint answers 401 for a missing or wrong secret, and also when `CRON_SECRET` is not set on the server. Cron only runs on production deployments. The Hobby plan allows one run a day, which is what this schedule uses.
+
+Each reminder is recorded in the database before it is sent, so it goes out once per window: a bill once per due date per phone, and the "you owe" nudge at most once a week per phone. Running the job twice, or two overlapping runs, does not send duplicates. A reminder that fails to send because the push service had a temporary error is not retried in the same window.
+
+Phones whose subscription the push service reports as gone (HTTP 404 or 410) are removed automatically.
+
+To run the job by hand or from another scheduler (a VPS crontab, GitHub Actions):
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" https://your-app/api/cron/reminders
+```
+
+The answer is `{"ok":true,"data":{"households":1,"sent":2,"pruned":0,"skipped":0}}`.
+
+### iPhone
+
+Web push on iPhone only works for an app added to the Home Screen (Share, then Add to Home Screen). Settings tells people this when it detects Safari in a normal tab.
 
 ## Health check
 

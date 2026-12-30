@@ -32,6 +32,8 @@ import type { PushPrefs } from './repo';
 import { T0, at, expense, house, member, records } from './testkit';
 
 const bearer = (token: string) => `Bearer ${token}`;
+const PUB = 'B' + 'a'.repeat(86);
+const PRIV = 'b'.repeat(43);
 const ENDPOINT_A = 'https://fcm.googleapis.com/fcm/send/aaa';
 const ENDPOINT_B = 'https://updates.push.services.mozilla.com/wpush/v2/bbb';
 const prefs: PushPrefs = { expenses: true, settlements: true, bills: true, owed: true, amounts: false, lang: 'english' };
@@ -155,13 +157,17 @@ describe('endpoints and keys', () => {
 
   it('needs all three VAPID variables and a mailto or https subject', () => {
     expect(vapidFromEnv({})).toBeNull();
-    expect(vapidFromEnv({ VAPID_PUBLIC_KEY: 'p', VAPID_PRIVATE_KEY: 'k' })).toBeNull();
-    expect(vapidFromEnv({ VAPID_PUBLIC_KEY: 'p', VAPID_PRIVATE_KEY: 'k', VAPID_SUBJECT: 'not-a-subject' })).toBeNull();
-    expect(vapidFromEnv({ VAPID_PUBLIC_KEY: 'p', VAPID_PRIVATE_KEY: 'k', VAPID_SUBJECT: 'mailto:me@example.com' })).toEqual({
-      publicKey: 'p',
-      privateKey: 'k',
+    expect(vapidFromEnv({ VAPID_PUBLIC_KEY: PUB, VAPID_PRIVATE_KEY: PRIV })).toBeNull();
+    expect(vapidFromEnv({ VAPID_PUBLIC_KEY: PUB, VAPID_PRIVATE_KEY: PRIV, VAPID_SUBJECT: 'not-a-subject' })).toBeNull();
+    expect(vapidFromEnv({ VAPID_PUBLIC_KEY: PUB, VAPID_PRIVATE_KEY: PRIV, VAPID_SUBJECT: 'mailto:me@example.com' })).toEqual({
+      publicKey: PUB,
+      privateKey: PRIV,
       subject: 'mailto:me@example.com',
     });
+    // Placeholders copied from .env.example must not switch push on.
+    expect(
+      vapidFromEnv({ VAPID_PUBLIC_KEY: 'your-vapid-public-key-here', VAPID_PRIVATE_KEY: 'your-vapid-private-key-here', VAPID_SUBJECT: 'mailto:you@example.com' }),
+    ).toBeNull();
     expect(pushFromEnv({})).toBeNull();
   });
 
