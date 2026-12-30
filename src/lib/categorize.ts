@@ -26,7 +26,7 @@ const KEYWORDS: Record<Exclude<CategoryId, 'other'>, string[]> = {
     'mahanagar gas', 'igl', 'gas', 'jio', 'airtel', 'vodafone', 'recharge', 'mobile bill', 'prepaid',
     'postpaid', 'bsnl', 'dth', 'tata play',
   ],
-  internet: ['wifi', 'wi-fi', 'broadband', 'internet', 'act fibernet', 'act', 'jiofiber', 'jio fiber', 'airtel xstream', 'hathway', 'router'],
+  internet: ['wifi', 'wi fi', 'broadband', 'internet', 'act fibernet', 'act', 'jiofiber', 'jio fiber', 'airtel xstream', 'hathway', 'router'],
   househelp: [
     'maid', 'bai', 'kaam wali', 'cook', 'cleaner', 'dhobi', 'laundry', 'urban company', 'urbancompany',
     'plumber', 'electrician', 'carpenter', 'pest control', 'sweeper', 'driver', 'watchman', 'iron wala',
@@ -48,7 +48,7 @@ const KEYWORDS: Record<Exclude<CategoryId, 'other'>, string[]> = {
 const AMBIGUOUS = new Set(['act', 'bus', 'auto', 'oil', 'dal', 'bar', 'club', 'water', 'gas', 'tea', 'party', 'trip']);
 
 function normalize(text: string): string {
-  return ` ${text.toLowerCase().replace(/[^a-z0-9'+&\s.-]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  return ` ${text.toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
 }
 
 /** Whole-word (or whole-phrase) match, allowing a plural "s". The haystack is space padded. */
