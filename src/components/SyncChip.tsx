@@ -1,17 +1,25 @@
 'use client';
 
+import Link from 'next/link';
 import { Icon } from './Icon';
 import { useSync } from './SyncProvider';
 
 /** Small status pill for the Home header. Shows nothing until the household is shared. */
 export function SyncChip() {
-  const { shared, status, waiting, syncNow, message } = useSync();
+  const { shared, status, waiting, syncNow, message, signedOut } = useSync();
   if (!shared) {
     return null;
   }
   const waitingText = waiting > 0 ? ` · ${waiting} waiting` : '';
   const base = 'tap inline-flex items-center gap-1.5 rounded-full border px-3 text-sm font-semibold';
 
+  if (signedOut) {
+    return (
+      <Link href="/settings" className={`${base} border-owe bg-owe-soft text-owe`}>
+        <Icon name="wifiOff" size={16} /> Signed out · Fix
+      </Link>
+    );
+  }
   if (status === 'error') {
     return (
       <button

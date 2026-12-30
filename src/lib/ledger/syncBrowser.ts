@@ -4,6 +4,18 @@ import { createSyncEngine, getSyncConfig, setSyncConfig, type SyncEngine } from 
 /** The sync engine wired to this browser's store and localStorage. */
 let engine: SyncEngine | undefined;
 
+/** A coarse, human name for this phone. No exact user agent is sent. */
+export function deviceLabel(): string {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    return 'iPhone';
+  }
+  if (/Android/i.test(ua)) {
+    return 'Android phone';
+  }
+  return 'Computer';
+}
+
 export function browserEngine(): SyncEngine {
   engine ??= createSyncEngine({
     fetchFn: (input, init) => fetch(input, init),
@@ -12,6 +24,7 @@ export function browserEngine(): SyncEngine {
     updateState,
     getConfig: getSyncConfig,
     setConfig: setSyncConfig,
+    deviceLabel: deviceLabel(),
   });
   return engine;
 }

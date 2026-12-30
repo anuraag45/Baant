@@ -53,7 +53,7 @@ export function assertPaise(paise: number, label = 'Amount'): void {
 }
 
 function householdMemberIds(state: LedgerState, householdId: string): string[] {
-  return state.members.filter((m) => m.householdId === householdId).map((m) => m.id);
+  return state.members.filter((m) => m.householdId === householdId && !m.deletedAt).map((m) => m.id);
 }
 
 /** Turns a split spec into per-member paise that always sum to the amount. */
@@ -154,7 +154,7 @@ export function addMember(
   const now = stamp(options);
   const name = cleanName(input.name, 'Member');
   const duplicate = state.members.some(
-    (m) => m.householdId === input.householdId && m.name.toLowerCase() === name.toLowerCase(),
+    (m) => m.householdId === input.householdId && !m.deletedAt && m.name.toLowerCase() === name.toLowerCase(),
   );
   if (duplicate) {
     throw new Error(`${name} is already in this household.`);

@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { useLedger } from './LedgerProvider';
 import { OfflineBanner } from './OfflineBanner';
+import { SignedOutBanner } from './SignedOutBanner';
 import { Onboarding } from './Onboarding';
 import { ScreenSkeleton } from './Skeletons';
 import { TabBar } from './TabBar';
@@ -37,6 +38,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <OfflineBanner />
+      <SignedOutBanner />
       {saveFailed && (
         <div role="alert" className="bg-owe-soft px-4 py-2 text-center text-sm font-semibold text-owe">
           This phone could not save your latest change. Export a backup from Settings.

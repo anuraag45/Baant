@@ -14,6 +14,7 @@ import {
 import {
   getServerSyncConfig,
   getSyncConfig,
+  isSignedOut,
   pendingCount,
   subscribeSyncConfig,
   syncErrorMessage,
@@ -32,6 +33,8 @@ export type SyncContextValue = {
   /** Changes on this phone not yet on the server. */
   waiting: number;
   message: string;
+  /** True when the server no longer accepts this phone. The fix is a new invite link. */
+  signedOut: boolean;
   config: SyncConfig | null;
   syncNow: () => Promise<void>;
 };
@@ -41,6 +44,7 @@ const LOCAL_ONLY: SyncContextValue = {
   status: 'local',
   waiting: 0,
   message: '',
+  signedOut: false,
   config: null,
   syncNow: async () => {},
 };
@@ -68,11 +72,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<'idle' | 'syncing' | 'offline' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const [offlineNow, setOfflineNow] = useState(false);
+  // The token the server turned away. A new invite brings a new token, which clears this.
+  const [rejectedToken, setRejectedToken] = useState<string | null>(null);
+  const rejected = useRef<string | null>(null);
   const running = useRef(false);
   const again = useRef(false);
 
   const syncNow = useCallback(async () => {
-    if (!getSyncConfig()) {
+    const current = getSyncConfig();
+    if (!current || current.deviceToken === rejected.current) {
       return;
     }
     if (running.current) {
@@ -96,6 +104,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     if (outcome.ok) {
       setPhase('idle');
       setMessage('');
+    } else if (isSignedOut(outcome.reason)) {
+      rejected.current = current.deviceToken;
+      setRejectedToken(current.deviceToken);
+      setPhase('error');
+      setMessage(syncErrorMessage(outcome.reason));
     } else if (outcome.reason === 'offline') {
       setPhase('offline');
       setMessage(syncErrorMessage('offline'));
@@ -110,6 +123,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const shared = config !== null;
+  // A new device token (after joining again) restarts syncing right away.
+  const deviceToken = config?.deviceToken;
   const waiting = shared ? pendingCount(state, config) : 0;
 
   // Start, then poll while visible and react to focus and connection changes.
@@ -140,7 +155,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [ready, shared, syncNow]);
+  }, [ready, shared, deviceToken, syncNow]);
 
   // Shortly after a local change, push it. The debounce batches quick edits into one request.
   useEffect(() => {
@@ -163,8 +178,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           : phase === 'offline' || offlineNow
             ? 'offline'
             : 'synced';
-    return { shared, status, waiting, message, config, syncNow };
-  }, [shared, phase, offlineNow, waiting, message, config, syncNow]);
+    const signedOut = config !== null && config.deviceToken === rejectedToken;
+    return { shared, status, waiting, message, signedOut, config, syncNow };
+  }, [shared, phase, offlineNow, waiting, message, config, syncNow, rejectedToken]);
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }

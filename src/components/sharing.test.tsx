@@ -42,6 +42,7 @@ const base: SyncContextValue = {
   status: 'synced',
   waiting: 0,
   message: '',
+  signedOut: false,
   config: null,
   syncNow: vi.fn(async () => {}),
 };

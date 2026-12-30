@@ -1,5 +1,6 @@
 import type {
   CreateData,
+  DeviceView,
   Failure,
   InviteData,
   PeekData,
@@ -56,7 +57,14 @@ export type SyncDeps = {
   setConfig: (config: SyncConfig | null) => void;
   /** Base URL of the server, empty for the same origin. */
   baseUrl?: string;
+  /** Short name for this phone in the devices list, such as "Android phone". */
+  deviceLabel?: string;
 };
+
+/** True when the server no longer accepts this phone (signed out, moved, removed or expired). */
+export function isSignedOut(reason: ApiFailure | 'not_shared'): boolean {
+  return reason === 'unauthorized' || reason === 'device_expired';
+}
 
 // ---------- pure helpers ----------
 
@@ -170,7 +178,11 @@ export function syncErrorMessage(reason: ApiFailure | 'not_shared'): string {
     case 'offline':
       return 'No connection right now. Your changes are saved on this phone and will go up later.';
     case 'unauthorized':
-      return 'This phone is no longer part of the household. Ask for a new invite link.';
+      return 'This phone was signed out of the household. Sign in again with a new invite link. Your ledger here is safe.';
+    case 'device_expired':
+      return 'This phone has not synced for a long time, so it was signed out. Sign in again with a new invite link. Your ledger here is safe.';
+    case 'not_found':
+      return 'That phone is already gone.';
     case 'unavailable':
       return 'Sharing is not set up on this server yet. Everything still works on this phone.';
     case 'rate_limited':
@@ -224,6 +236,8 @@ export function createSyncEngine(deps: SyncDeps) {
       return { ok: false, reason: response.status === 404 ? 'unavailable' : 'error' };
     }
   }
+
+  const withLabel = () => (deps.deviceLabel ? { deviceLabel: deps.deviceLabel } : {});
 
   const post = <T>(path: string, body: unknown, token?: string) =>
     call<T>(path, { method: 'POST', body: JSON.stringify(body) }, token);
@@ -303,7 +317,7 @@ export function createSyncEngine(deps: SyncDeps) {
     name: string;
     memberId: string;
   }): Promise<ApiResult<{ inviteUrl: string }>> {
-    const created = await post<CreateData>('/api/households', input);
+    const created = await post<CreateData>('/api/households', { ...input, ...withLabel() });
     if (!created.ok) {
       return created;
     }
@@ -330,6 +344,32 @@ export function createSyncEngine(deps: SyncDeps) {
     return post<InviteData>('/api/invites', { multiUse }, config.deviceToken);
   }
 
+  /** A one-time link that moves one person to a new phone. Opening it signs out their old phone. */
+  async function moveInvite(memberId: string): Promise<ApiResult<InviteData>> {
+    const config = deps.getConfig();
+    if (!config) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    return post<InviteData>('/api/invites', { moveMemberId: memberId }, config.deviceToken);
+  }
+
+  async function listDevices(): Promise<ApiResult<{ devices: DeviceView[] }>> {
+    const config = deps.getConfig();
+    if (!config) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    return call<{ devices: DeviceView[] }>('/api/devices', { method: 'GET' }, config.deviceToken);
+  }
+
+  /** Signs out one other phone. Their person and everything they added stays. */
+  async function removeDevice(deviceId: string): Promise<ApiResult<{ removed: true }>> {
+    const config = deps.getConfig();
+    if (!config) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    return post<{ removed: true }>('/api/devices/remove', { deviceId }, config.deviceToken);
+  }
+
   const peek = (token: string) => post<PeekData>('/api/invites/peek', { token });
 
   /** Joins a household from an invite link, replacing this phone's own group household. */
@@ -337,7 +377,7 @@ export function createSyncEngine(deps: SyncDeps) {
     token: string,
     claim: { memberId: string } | { newMemberName: string },
   ): Promise<ApiResult<{ householdId: string }>> {
-    const reply = await post<RedeemData>('/api/invites/redeem', { token, ...claim });
+    const reply = await post<RedeemData>('/api/invites/redeem', { token, ...claim, ...withLabel() });
     if (!reply.ok) {
       return reply;
     }
@@ -367,10 +407,10 @@ export function createSyncEngine(deps: SyncDeps) {
     }
     const reply = await post<{ left: true }>('/api/devices/leave', {}, config.deviceToken);
     // "unauthorized" means the server already dropped this phone, which is the goal.
-    return reply.ok || reply.reason === 'unauthorized';
+    return reply.ok || isSignedOut(reply.reason);
   }
 
-  return { sync, startSharing, newInvite, peek, join, stopSharing };
+  return { sync, startSharing, newInvite, moveInvite, listDevices, removeDevice, peek, join, stopSharing };
 }
 
 export type SyncEngine = ReturnType<typeof createSyncEngine>;

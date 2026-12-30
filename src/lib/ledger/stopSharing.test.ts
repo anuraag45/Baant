@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { emptyState } from './model';
-import { createSyncEngine, type SyncConfig } from './sync';
+import { createSyncEngine, isSignedOut, syncErrorMessage, type SyncConfig } from './sync';
 
 const config: SyncConfig = {
   householdId: 'h1',
@@ -73,6 +73,13 @@ describe('stopSharing', () => {
     expect(now()).toBeNull();
   });
 
+  it('treats an expired token as success too', async () => {
+    const fetchFn = vi.fn(async () => reply({ ok: false, reason: 'device_expired' }, 401));
+    const { engine, config: now } = setup(fetchFn as unknown as typeof fetch);
+    expect(await engine.stopSharing()).toBe(true);
+    expect(now()).toBeNull();
+  });
+
   it('does not call the server when the phone is not shared', async () => {
     const fetchFn = vi.fn();
     const { engine } = setup(fetchFn as unknown as typeof fetch, null);
@@ -93,5 +100,63 @@ describe('stopSharing', () => {
     release(reply({ ok: true, data: { cursor: 9, records: { households: [], members: [], expenses: [], settlements: [], recurring: [] } } }));
     await syncing;
     expect(now()).toBeNull();
+  });
+});
+
+describe('signed out phones', () => {
+  it('explains both ways a phone loses access and how to rejoin', () => {
+    expect(isSignedOut('unauthorized')).toBe(true);
+    expect(isSignedOut('device_expired')).toBe(true);
+    expect(isSignedOut('offline')).toBe(false);
+    expect(syncErrorMessage('unauthorized')).toMatch(/sign in again with a new invite/i);
+    expect(syncErrorMessage('device_expired')).toMatch(/sign in again with a new invite/i);
+    expect(syncErrorMessage('device_expired')).not.toMatch(/—/);
+  });
+
+  it('hands the server answer to the caller when a sync is turned away', async () => {
+    const fetchFn = vi.fn(async () => reply({ ok: false, reason: 'device_expired' }, 401));
+    const { engine, config: now } = setup(fetchFn as unknown as typeof fetch);
+    expect(await engine.sync()).toEqual({ ok: false, reason: 'device_expired' });
+    // The token is kept so the phone can say what happened. Only a new invite replaces it.
+    expect(now()).not.toBeNull();
+  });
+});
+
+describe('device management calls', () => {
+  it('lists phones with a GET and the bearer token', async () => {
+    const fetchFn = vi.fn(async () => reply({ ok: true, data: { devices: [] } }));
+    const { engine } = setup(fetchFn as unknown as typeof fetch);
+    expect(await engine.listDevices()).toEqual({ ok: true, data: { devices: [] } });
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/devices');
+    expect(init.method).toBe('GET');
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer bd_secret');
+  });
+
+  it('signs out one phone by id', async () => {
+    const fetchFn = vi.fn(async () => reply({ ok: true, data: { removed: true } }));
+    const { engine } = setup(fetchFn as unknown as typeof fetch);
+    await engine.removeDevice('d9');
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/devices/remove');
+    expect(JSON.parse(String(init.body))).toEqual({ deviceId: 'd9' });
+  });
+
+  it('asks for a one-time move invite for one member', async () => {
+    const fetchFn = vi.fn(async () => reply({ ok: true, data: { inviteToken: 'bi_x', inviteUrl: '/join/bi_x', expiresAt: 'later' } }));
+    const { engine } = setup(fetchFn as unknown as typeof fetch);
+    await engine.moveInvite('m2');
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/invites');
+    expect(JSON.parse(String(init.body))).toEqual({ moveMemberId: 'm2' });
+  });
+
+  it('does nothing without a share', async () => {
+    const fetchFn = vi.fn();
+    const { engine } = setup(fetchFn as unknown as typeof fetch, null);
+    expect((await engine.listDevices()).ok).toBe(false);
+    expect((await engine.removeDevice('d')).ok).toBe(false);
+    expect((await engine.moveInvite('m')).ok).toBe(false);
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });
