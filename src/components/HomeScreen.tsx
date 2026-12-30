@@ -31,7 +31,7 @@ export function dueText(daysUntil: number): string {
 }
 
 export function HomeScreen() {
-  const { state, household, members, allMembers, me, today } = useLedger();
+  const { state, household, allMembers, me, today } = useLedger();
   const [settling, setSettling] = useState<SettleTarget | null>(null);
   const t = useT();
   if (!household || !me) {
