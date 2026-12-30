@@ -189,6 +189,10 @@ export function syncErrorMessage(reason: ApiFailure | 'not_shared'): string {
       return 'Someone already joined as that person. Pick another name or add yours.';
     case 'unknown_member':
       return 'That person is no longer in the household. Pick again.';
+    case 'clock_skew':
+      return 'The clock on this phone looks wrong. Set the date and time to automatic and try again.';
+    case 'bad_reference':
+      return 'Some changes name a person who is not in the household. Reload the household and try again.';
     case 'not_shared':
       return 'This household is only on this phone.';
     default:

@@ -3,6 +3,7 @@ import type { LedgerRecords } from '@/lib/ledger/model';
 import type { Limiter } from './limiter';
 import { SharingUnavailableError, type DeviceInfo, type LedgerRepo } from './repo';
 import { MAX_BODY_BYTES, belongsTo, idSchema, recordsSchema } from './schema';
+import { referencesKnownMembers, timestampsInRange } from './validate';
 import { hashToken, inviteExpiry, looksLikeToken, newToken } from './tokens';
 
 /** Framework-free handlers for the sharing API. Routes only adapt Request and Response around these. */
@@ -17,6 +18,8 @@ export type Failure =
   | 'used'
   | 'member_taken'
   | 'unknown_member'
+  | 'clock_skew'
+  | 'bad_reference'
   | 'rate_limited'
   | 'unavailable'
   | 'error';
@@ -27,6 +30,8 @@ export type Deps = {
   repo: LedgerRepo;
   now?: () => string;
   limiter?: Limiter;
+  /** Limits calls that carry a valid device token, keyed by device id. */
+  deviceLimiter?: Limiter;
   ip?: string;
   /** Public origin for invite links, for example https://baant.example. */
   origin?: string;
@@ -42,6 +47,8 @@ const STATUS: Record<Failure, number> = {
   used: 410,
   member_taken: 409,
   unknown_member: 400,
+  clock_skew: 400,
+  bad_reference: 400,
   rate_limited: 429,
   unavailable: 503,
   error: 500,
@@ -74,6 +81,10 @@ async function guarded<T>(work: () => Promise<Reply<T>>): Promise<Reply<T>> {
 
 function limited(deps: Deps): boolean {
   return Boolean(deps.limiter) && !deps.limiter!.hit(deps.ip ?? 'local');
+}
+
+function deviceLimited(deps: Deps, device: DeviceInfo): boolean {
+  return Boolean(deps.deviceLimiter) && !deps.deviceLimiter!.hit(device.id);
 }
 
 const name = z.string().trim().min(1).max(60);
@@ -141,6 +152,20 @@ export async function authenticate(header: string | null, repo: LedgerRepo): Pro
   return repo.findDevice(hashToken(token));
 }
 
+// ---------- leave ----------
+
+/** Revokes the calling device's token. The member stays in the ledger and can be claimed again with a new invite. */
+export function handleLeave(authHeader: string | null, deps: Deps): Promise<Reply<{ left: true }>> {
+  return guarded(async () => {
+    const device = await authenticate(authHeader, deps.repo);
+    if (!device) {
+      return fail('unauthorized');
+    }
+    await deps.repo.removeDevice(device.id);
+    return ok({ left: true });
+  });
+}
+
 // ---------- new invite ----------
 
 const inviteBody = z.object({ multiUse: z.boolean().optional() });
@@ -152,6 +177,9 @@ export function handleCreateInvite(authHeader: string | null, body: unknown, dep
     const device = await authenticate(authHeader, deps.repo);
     if (!device) {
       return fail('unauthorized');
+    }
+    if (deviceLimited(deps, device)) {
+      return fail('rate_limited');
     }
     const parsed = inviteBody.safeParse(body ?? {});
     if (!parsed.success) {
@@ -258,6 +286,9 @@ export function handleSync(authHeader: string | null, body: unknown, deps: Deps)
     if (!device) {
       return fail('unauthorized');
     }
+    if (deviceLimited(deps, device)) {
+      return fail('rate_limited');
+    }
     const parsed = syncBody.safeParse(body ?? {});
     if (!parsed.success) {
       return fail('bad_input');
@@ -274,7 +305,15 @@ export function handleSync(authHeader: string | null, body: unknown, deps: Deps)
       pushed = records.data;
     }
     if (pushed) {
-      await deps.repo.upsertRecords(device.householdId, pushed, nowIso(deps));
+      const now = nowIso(deps);
+      if (!timestampsInRange(now, pushed)) {
+        return fail('clock_skew');
+      }
+      const current = await deps.repo.getRecords(device.householdId, 0);
+      if (!referencesKnownMembers(current.records.members.map((m) => m.id), pushed)) {
+        return fail('bad_reference');
+      }
+      await deps.repo.upsertRecords(device.householdId, pushed, now);
     }
     const page = await deps.repo.getRecords(device.householdId, parsed.data.since);
     return ok({ records: page.records, cursor: page.cursor });
