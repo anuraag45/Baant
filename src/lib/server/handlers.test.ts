@@ -154,6 +154,7 @@ async function twoPhones() {
     { records: records({ households: [house()], members: [member('m1', 'Aman'), member('m2', 'Riya')] }) },
     deps,
   );
+  clock = 1;
   const redeemed = await handleRedeem({ token: a.inviteToken, memberId: 'm2' }, deps);
   if (!redeemed.body.ok) throw new Error('redeem failed');
   return { aman: a.deviceToken, riya: redeemed.body.data.deviceToken, invite: a.inviteToken };
