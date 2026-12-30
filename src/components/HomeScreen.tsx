@@ -15,6 +15,7 @@ import { Icon } from './Icon';
 import { useLedger } from './LedgerProvider';
 import { IconLink, PageHeader } from './PageHeader';
 import { PersonRow } from './PeopleRows';
+import { SettlePlan } from './SettlePlan';
 import { SettleSheet, type SettleTarget } from './SettleSheet';
 import { SyncChip } from './SyncChip';
 
@@ -135,6 +136,8 @@ export function HomeScreen() {
           </ul>
         </section>
       )}
+
+      <SettlePlan />
 
       {friends.length > 0 && (
         <section aria-labelledby="friends-heading" className="mt-6">

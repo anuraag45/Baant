@@ -394,3 +394,36 @@ describe('monthSummary and dueSoon', () => {
     expect(due.map((d) => d.daysUntil)).toEqual([-2, 2]);
   });
 });
+
+describe('suggestedTransfers uses the minimal plan', () => {
+  it('needs 3 payments where listed-order greedy needs 4', () => {
+    let state = createHousehold(emptyState(), { name: 'Trip', myName: 'a' }, { now: NOW, id: 'hh' }).state;
+    const ids: Record<string, string> = { a: state.deviceMemberId! };
+    for (const n of ['b', 'c', 'd', 'e', 'f']) {
+      const r = addMember(state, { householdId: 'hh', name: n }, { now: NOW, id: n });
+      state = r.state;
+      ids[n] = n;
+    }
+    const pay = (by: string, to: string, paise: number) => {
+      state = addExpense(
+        state,
+        {
+          householdId: 'hh',
+          date: '2025-03-09',
+          note: 'x',
+          amountPaise: paise,
+          paidBy: ids[by]!,
+          split: { mode: 'exact', paise: [{ memberId: ids[to]!, paise }] },
+          categoryId: 'other',
+        },
+        { now: NOW },
+      ).state;
+    };
+    pay('e', 'a', 500);
+    pay('d', 'b', 300);
+    pay('f', 'c', 200);
+    const nets = netBalances(state, 'hh');
+    expect(simplifyTransfers(nets)).toHaveLength(4);
+    expect(suggestedTransfers(state, 'hh')).toHaveLength(3);
+  });
+});

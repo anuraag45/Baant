@@ -166,3 +166,24 @@ describe('Activity delete and restore', () => {
     expect(screen.queryByRole('button', { name: /^milk run/i })).not.toBeInTheDocument();
   });
 });
+
+describe('Settle everything plan', () => {
+  it('shows the fewest payments and marks one paid with Undo', () => {
+    // Riya and Arjun each paid 800, split four ways: Aman and Meera owe, Riya and Arjun are owed.
+    const flat = seedFlat((s, f) => spend(spend(s, f, 800, f.riya), f, 800, f.arjun));
+    renderInLedger(<HomeScreen />);
+    expect(screen.getByRole('heading', { name: 'Settle everything in 2 payments' })).toBeInTheDocument();
+    const button = screen.getAllByRole('button', { name: /as paid$/ })[0]!;
+    fireEvent.click(button);
+    expect(getState().settlements).toHaveLength(1);
+    expect(getState().settlements[0]!.from).not.toBe(flat.riya);
+    fireEvent.click(screen.getByRole('button', { name: /undo/i }));
+    expect(getState().settlements).toHaveLength(0);
+  });
+
+  it('stays hidden when nothing is owed', () => {
+    seedFlat();
+    renderInLedger(<HomeScreen />);
+    expect(screen.queryByText(/settle everything/i)).not.toBeInTheDocument();
+  });
+});

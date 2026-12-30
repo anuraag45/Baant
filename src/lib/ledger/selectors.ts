@@ -1,5 +1,6 @@
 import { addMonthsAnchored, daysBetween } from '../core/dates';
-import { groupNets, simplifyTransfers, type Transfer } from '../core/splits';
+import { minimalTransfers } from '../core/simplify';
+import { groupNets, type Transfer } from '../core/splits';
 import type {
   CategoryId,
   Expense,
@@ -33,7 +34,7 @@ export function netBalances(state: LedgerState, householdId: string): Record<str
 
 /** The fewest-ish payments that would settle everyone. */
 export function suggestedTransfers(state: LedgerState, householdId: string): Transfer[] {
-  return simplifyTransfers(netBalances(state, householdId));
+  return minimalTransfers(netBalances(state, householdId));
 }
 
 export type PersonBalance = { memberId: string; paise: number };
