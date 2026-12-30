@@ -172,6 +172,25 @@ describe('device expiry', () => {
     expect((await handleListDevices(bearer(a.deviceToken), deps)).body).toEqual({ ok: false, reason: 'device_expired' });
   });
 
+  it('lets a phone that expired sign in again through a normal invite', async () => {
+    const { aman, riya } = await twoPhones();
+    clock = 60 * DAY;
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(200);
+    clock = 100 * DAY;
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(200);
+    expect((await handleSync(bearer(aman), {}, deps)).body).toEqual({ ok: false, reason: 'device_expired' });
+    const invite = await handleCreateInvite(bearer(riya), {}, deps);
+    if (!invite.body.ok) throw new Error('no invite');
+    const token = invite.body.data.inviteToken;
+    const peek = await handlePeekInvite({ token }, deps);
+    expect(peek.body).toMatchObject({ ok: true, data: { members: [{ id: 'm1', taken: false }, { id: 'm2', taken: true }] } });
+    const back = await handleRedeem({ token, memberId: 'm1' }, deps);
+    if (!back.body.ok) throw new Error('could not rejoin');
+    expect(back.body.data.memberId).toBe('m1');
+    expect((await handleSync(bearer(back.body.data.deviceToken), {}, deps)).status).toBe(200);
+    expect((await handleSync(bearer(aman), {}, deps)).status).toBe(401);
+  });
+
   it('slides the expiry forward each time a phone is used', async () => {
     const a = await created();
     for (let day = 60; day <= 300; day += 60) {

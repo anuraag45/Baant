@@ -5,7 +5,7 @@ import type { LedgerRecords } from '@/lib/ledger/model';
 import { pickNewer } from '@/lib/ledger/merge';
 import { sameRecord } from '@/lib/ledger/canonical';
 import { emptyRecords } from './schema';
-import { checkInvite, deviceExpiry, inviteExpiry } from './tokens';
+import { checkInvite, deviceExpiry, inviteExpiry, isExpired } from './tokens';
 import type {
   CreateHouseholdInput,
   CreateHouseholdResult,
@@ -194,7 +194,8 @@ export class FileRepo implements LedgerRepo {
           members: liveMembers(house).map((m) => ({
             id: m.id,
             name: m.name,
-            taken: db.devices.some((d) => d.householdId === house.id && d.memberId === m.id),
+            // A phone whose token has expired no longer holds its person.
+            taken: db.devices.some((d) => d.householdId === house.id && d.memberId === m.id && !isExpired(d, now)),
           })),
           ...(invite.forMemberId ? { moveMemberId: invite.forMemberId } : {}),
         },
@@ -226,7 +227,10 @@ export class FileRepo implements LedgerRepo {
         if (!liveMembers(house).some((m) => m.id === memberId)) {
           return { result: { ok: false, reason: 'unknown_member' }, dirty: false };
         }
-        if (!moving && db.devices.some((d) => d.householdId === house.id && d.memberId === memberId)) {
+        if (
+          !moving &&
+          db.devices.some((d) => d.householdId === house.id && d.memberId === memberId && !isExpired(d, input.now))
+        ) {
           return { result: { ok: false, reason: 'member_taken' }, dirty: false };
         }
       } else {
@@ -243,12 +247,11 @@ export class FileRepo implements LedgerRepo {
       }
 
       invite.usedCount += 1;
-      if (moving) {
-        // The old phone stops syncing the moment the new one joins.
-        db.devices = db.devices.filter((d) => !(d.householdId === house.id && d.memberId === memberId));
-        const alive = new Set(db.devices.map((d) => d.id));
-        db.push = (db.push ?? []).filter((p) => alive.has(p.deviceId));
-      }
+      // A move signs the old phone out. Without a move, the only phone left on this person is an
+      // expired one, which the new phone replaces.
+      db.devices = db.devices.filter((d) => !(d.householdId === house.id && d.memberId === memberId));
+      const alive = new Set(db.devices.map((d) => d.id));
+      db.push = (db.push ?? []).filter((p) => alive.has(p.deviceId));
       db.devices.push({
         id: randomUUID(),
         householdId: house.id,

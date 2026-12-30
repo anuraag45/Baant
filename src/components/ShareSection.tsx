@@ -158,7 +158,7 @@ export function ShareSection() {
                 <p className="font-semibold text-owe">Sign in again with a new invite</p>
                 <p className="text-sm">{message}</p>
                 <p className="text-sm text-muted">
-                  Ask a flatmate to tap Invite flatmate in Settings, then open their link on this phone.
+                  Ask a flatmate to tap Invite flatmate in Settings, open their link on this phone and pick your own name. Your old spot is free.
                 </p>
               </div>
             )}

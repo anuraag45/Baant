@@ -6,7 +6,7 @@ import { SharingUnavailableError, type DeviceInfo, type DeviceListItem, type Led
 import { MAX_BODY_BYTES, belongsTo, idSchema, recordsSchema } from './schema';
 import { referencesKnownMembers, timestampsInRange } from './validate';
 import { DEFAULT_PUSH_PREFS, isPushEndpoint, notifyPushed, runReminders, type PushDeps } from './push';
-import { DEVICE_TOUCH_MS, hashToken, inviteExpiry, looksLikeToken, newToken } from './tokens';
+import { DEVICE_TOUCH_MS, hashToken, inviteExpiry, isExpired, looksLikeToken, newToken } from './tokens';
 
 /** Framework-free handlers for the sharing API. Routes only adapt Request and Response around these. */
 
@@ -176,7 +176,9 @@ export async function authorize(header: string | null, deps: Deps): Promise<Auth
     return { ok: false, reason: 'unauthorized' };
   }
   const now = nowIso(deps);
-  if (device.expiresAt !== null && device.expiresAt <= now) {
+  if (isExpired(device, now)) {
+    // The row stays so the phone keeps getting this answer. Invites ignore expired phones, so the
+    // owner can sign in again with a normal invite.
     return { ok: false, reason: 'device_expired' };
   }
   if (device.lastSeenAt === null || Date.parse(now) - Date.parse(device.lastSeenAt) >= DEVICE_TOUCH_MS) {

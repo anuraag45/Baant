@@ -268,6 +268,42 @@ export function describeRepoContract(make: () => Promise<RepoHarness>): void {
       expect(all.members.find((m) => m.id === 'm2')?.deletedAt).toBe(at(5));
     });
 
+    it('lets an expired phone give up its person to a normal invite', async () => {
+      const { invite, device } = await setup();
+      const later = 91 * 24 * 60;
+      const fresh = newToken('invite');
+      await repo.createInvite({ householdId: 'h1', tokenHash: hashToken(fresh), multiUse: true, now: at(later) });
+      // Aman's phone (m1) has not been used for 91 days, so it has expired.
+      const peek = await repo.peekInvite(hashToken(fresh), at(later));
+      expect(peek).toMatchObject({ ok: true, members: [{ id: 'm1', taken: false }, { id: 'm2', taken: false }] });
+      // Before it expires the person is still taken.
+      expect(await repo.peekInvite(hashToken(invite), at(1))).toMatchObject({ members: [{ id: 'm1', taken: true }, { id: 'm2' }] });
+      const replacement = newToken('device');
+      const result = await repo.redeemInvite({
+        inviteTokenHash: hashToken(fresh),
+        claim: { memberId: 'm1' },
+        deviceTokenHash: hashToken(replacement),
+        now: at(later),
+      });
+      expect(result).toEqual({ ok: true, householdId: 'h1', memberId: 'm1' });
+      expect(await repo.findDevice(hashToken(device))).toBeNull();
+      expect(await repo.findDevice(hashToken(replacement))).toMatchObject({ memberId: 'm1' });
+      expect(await repo.listDevices('h1')).toHaveLength(1);
+    });
+
+    it('still refuses a person whose phone has not expired', async () => {
+      await setup();
+      const fresh = newToken('invite');
+      await repo.createInvite({ householdId: 'h1', tokenHash: hashToken(fresh), multiUse: true, now: at(60 * 24 * 89) });
+      const result = await repo.redeemInvite({
+        inviteTokenHash: hashToken(fresh),
+        claim: { memberId: 'm1' },
+        deviceTokenHash: hashToken(newToken('device')),
+        now: at(60 * 24 * 89),
+      });
+      expect(result).toEqual({ ok: false, reason: 'member_taken' });
+    });
+
     it('hides removed members from invites', async () => {
       const { invite } = await setup();
       await repo.upsertRecords(

@@ -16,7 +16,7 @@ import {
 } from './prismaMap';
 import { sameRecord } from '@/lib/ledger/canonical';
 import { emptyRecords } from './schema';
-import { checkInvite, deviceExpiry, inviteExpiry } from './tokens';
+import { checkInvite, deviceExpiry, inviteExpiry, isExpired } from './tokens';
 import type {
   CreateHouseholdInput,
   CreateHouseholdResult,
@@ -104,7 +104,8 @@ export class PrismaRepo implements LedgerRepo {
       return check;
     }
     const { household } = invite;
-    const taken = new Set(household.devices.map((d) => d.memberId));
+    // A phone whose token has expired no longer holds its person.
+    const taken = new Set(household.devices.filter((d) => !isExpired(d, now)).map((d) => d.memberId));
     return {
       ok: true,
       householdName: household.name,
@@ -155,7 +156,13 @@ export class PrismaRepo implements LedgerRepo {
         ) {
           return { ok: false, reason: 'unknown_member' } as const;
         }
-        if (!moving && (await tx.device.findFirst({ where: { householdId, memberId }, select: { id: true } }))) {
+        if (
+          !moving &&
+          (await tx.device.findFirst({
+            where: { householdId, memberId, OR: [{ expiresAt: null }, { expiresAt: { gt: input.now } }] },
+            select: { id: true },
+          }))
+        ) {
           return { ok: false, reason: 'member_taken' } as const;
         }
       }
@@ -194,8 +201,9 @@ export class PrismaRepo implements LedgerRepo {
         });
       }
 
-      if (moving) {
-        // The old phone stops syncing the moment the new one joins.
+      if ('memberId' in input.claim) {
+        // A move signs the old phone out. Without a move, the only phone left on this person is an
+        // expired one, which the new phone replaces.
         await tx.device.deleteMany({ where: { householdId, memberId } });
       }
       await tx.device.create({

@@ -53,6 +53,11 @@ export function checkInvite(invite: InviteState, nowIso: string): InviteCheck {
   return { ok: true };
 }
 
+/** True once a device token has passed its expiry. Devices that predate expiry (null) never expire. */
+export function isExpired(device: { expiresAt: string | null | undefined }, nowIso: string): boolean {
+  return device.expiresAt != null && device.expiresAt <= nowIso;
+}
+
 export function deviceExpiry(nowIso: string): string {
   return new Date(new Date(nowIso).getTime() + DEVICE_TTL_MS).toISOString();
 }
