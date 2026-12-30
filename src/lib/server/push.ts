@@ -2,6 +2,7 @@ import { formatMoney } from '@/lib/core/money';
 import { daysBetween } from '@/lib/core/dates';
 import type { Expense, LedgerRecords, LedgerState, Member, Settlement } from '@/lib/ledger/model';
 import { netBalances } from '@/lib/ledger/selectors';
+import { owesSinceDays } from '@/lib/core/reminders';
 import type { LedgerRepo, PushPrefs, PushSubscriptionRow } from './repo';
 
 /**
@@ -344,27 +345,4 @@ export async function runReminders(repo: LedgerRepo, transport: PushTransport, n
     }
   }
   return out;
-}
-
-/**
- * How many days this person has had an unpaid share: the oldest live expense someone else paid
- * for them that is newer than the last payment they recorded. Null when there is none.
- */
-export function owesSinceDays(records: LedgerRecords, memberId: string, today: string): number | null {
-  let lastPaid = '';
-  for (const s of records.settlements) {
-    if (!s.deletedAt && s.from === memberId && s.date > lastPaid) {
-      lastPaid = s.date;
-    }
-  }
-  let oldest: string | null = null;
-  for (const e of records.expenses) {
-    if (e.deletedAt || e.paidBy === memberId || e.date <= lastPaid) {
-      continue;
-    }
-    if (e.shares.some((s) => s.memberId === memberId && s.paise > 0) && (oldest === null || e.date < oldest)) {
-      oldest = e.date;
-    }
-  }
-  return oldest === null ? null : daysBetween(oldest, today);
 }

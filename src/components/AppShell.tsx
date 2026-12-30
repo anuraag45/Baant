@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { useLedger } from './LedgerProvider';
+import { ReminderBadge } from './ReminderBadge';
 import { OfflineBanner } from './OfflineBanner';
 import { SignedOutBanner } from './SignedOutBanner';
 import { Onboarding } from './Onboarding';
@@ -37,6 +38,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
+      <ReminderBadge />
       <OfflineBanner />
       <SignedOutBanner />
       {saveFailed && (

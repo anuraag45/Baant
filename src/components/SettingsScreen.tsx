@@ -11,6 +11,7 @@ import { downloadText, ledgerCsv } from '@/lib/export';
 import { getPrefs, getServerPrefs, setPrefs, subscribePrefs, type Theme } from '@/lib/prefs';
 import type { Member } from '@/lib/ledger/model';
 import { Icon } from './Icon';
+import { NotificationsSection } from './NotificationsSection';
 import { useLedger } from './LedgerProvider';
 import { PageHeader } from './PageHeader';
 import { personName } from './people';
@@ -211,6 +212,8 @@ export function SettingsScreen() {
       </Section>
 
       <ShareSection />
+
+      <NotificationsSection />
 
       <Section title="Appearance">
         <div role="group" aria-label="Theme" className="flex gap-2">

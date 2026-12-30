@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Recurring } from '@/lib/ledger/model';
+import { owesSinceDays } from '@/lib/core/reminders';
 import { FileRepo } from './fileRepo';
 import {
   handleCreateHousehold,
@@ -21,7 +22,6 @@ import {
   expensesPayload,
   isPushEndpoint,
   owedPayload,
-  owesSinceDays,
   pushFromEnv,
   settlementPayload,
   vapidFromEnv,
