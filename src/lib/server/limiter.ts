@@ -31,3 +31,11 @@ export function getOpenLimiter(): Limiter {
   shared ??= createLimiter(30, 60_000);
   return shared;
 }
+
+let sharedDevice: Limiter | undefined;
+
+/** 120 authenticated calls (sync, new invite) per minute per device. */
+export function getDeviceLimiter(): Limiter {
+  sharedDevice ??= createLimiter(120, 60_000);
+  return sharedDevice;
+}

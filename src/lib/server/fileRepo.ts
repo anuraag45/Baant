@@ -236,6 +236,14 @@ export class FileRepo implements LedgerRepo {
     });
   }
 
+  removeDevice(deviceId: string): Promise<void> {
+    return this.run((db) => {
+      const before = db.devices.length;
+      db.devices = db.devices.filter((d) => d.id !== deviceId);
+      return { result: undefined, dirty: db.devices.length !== before };
+    });
+  }
+
   getRecords(householdId: string, since: number): Promise<RecordsPage> {
     return this.run((db) => ({ result: pageOf(db.households[householdId], since), dirty: false }));
   }

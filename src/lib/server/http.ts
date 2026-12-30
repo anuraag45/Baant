@@ -1,13 +1,13 @@
 import { getRepo } from './index';
 import { clientIpFrom } from './ip';
-import { getOpenLimiter } from './limiter';
+import { getDeviceLimiter, getOpenLimiter } from './limiter';
 import { fail, readLimitedJson, type Deps, type Reply } from './handlers';
 
 /** Glue shared by the sharing routes: builds deps, reads bodies, writes JSON. */
 
 export async function depsFor(request: Request): Promise<Deps> {
   const origin = process.env.APP_ORIGIN?.trim() || new URL(request.url).origin;
-  return { repo: await getRepo(), limiter: getOpenLimiter(), ip: clientIpFrom(request), origin };
+  return { repo: await getRepo(), limiter: getOpenLimiter(), deviceLimiter: getDeviceLimiter(), ip: clientIpFrom(request), origin };
 }
 
 export function respond<T>(reply: Reply<T>): Response {

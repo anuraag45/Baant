@@ -104,6 +104,18 @@ export class PrismaRepo implements LedgerRepo {
   }
 
   async redeemInvite(input: RedeemInput): Promise<RedeemResult> {
+    try {
+      return await this.redeemOnce(input);
+    } catch (error) {
+      // The unique (householdId, memberId) constraint turns a concurrent double claim into this error.
+      if ((error as { code?: string } | null)?.code === 'P2002' && 'memberId' in input.claim) {
+        return { ok: false, reason: 'member_taken' };
+      }
+      throw error;
+    }
+  }
+
+  private redeemOnce(input: RedeemInput): Promise<RedeemResult> {
     return this.db.$transaction(async (tx) => {
       const invite = await tx.invite.findUnique({ where: { tokenHash: input.inviteTokenHash } });
       if (!invite) {
@@ -166,6 +178,10 @@ export class PrismaRepo implements LedgerRepo {
       });
       return { ok: true, householdId, memberId } as const;
     });
+  }
+
+  async removeDevice(deviceId: string): Promise<void> {
+    await this.db.device.deleteMany({ where: { id: deviceId } });
   }
 
   async findDevice(tokenHash: string): Promise<DeviceInfo | null> {

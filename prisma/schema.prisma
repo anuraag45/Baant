@@ -142,4 +142,7 @@ model Device {
   tokenHash   String    @unique
   createdAt   String
   household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  /// A member is claimed by one device. PostgreSQL allows many NULL memberId rows.
+  @@unique([householdId, memberId])
 }

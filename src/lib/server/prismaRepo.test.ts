@@ -77,4 +77,24 @@ describe('PrismaRepo with a mocked client', () => {
     const db = { device: { findUnique: vi.fn().mockResolvedValue({ id: 'd1', householdId: 'h1', memberId: 'm1', tokenHash: 'x' }) } } as unknown as PrismaClient;
     expect(await new PrismaRepo(db).findDevice('x')).toEqual({ id: 'd1', householdId: 'h1', memberId: 'm1' });
   });
+
+  it('turns a unique violation on (householdId, memberId) into member_taken', async () => {
+    const db = {
+      $transaction: vi.fn().mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' })),
+    } as unknown as PrismaClient;
+    const result = await new PrismaRepo(db).redeemInvite({
+      inviteTokenHash: 'h',
+      claim: { memberId: 'm1' },
+      deviceTokenHash: 'd',
+      now: at(0),
+    });
+    expect(result).toEqual({ ok: false, reason: 'member_taken' });
+  });
+
+  it('removes a device by id', async () => {
+    const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    const db = { device: { deleteMany } } as unknown as PrismaClient;
+    await new PrismaRepo(db).removeDevice('d1');
+    expect(deleteMany).toHaveBeenCalledWith({ where: { id: 'd1' } });
+  });
 });

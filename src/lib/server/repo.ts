@@ -66,6 +66,8 @@ export interface LedgerRepo {
   /** Atomically checks the invite, claims or creates a member, registers the device and counts the use. */
   redeemInvite(input: RedeemInput): Promise<RedeemResult>;
   findDevice(tokenHash: string): Promise<DeviceInfo | null>;
+  /** Deletes a device so its token stops working. Frees its member to be claimed again. */
+  removeDevice(deviceId: string): Promise<void>;
   /** Records changed after `since` (0 returns everything). */
   getRecords(householdId: string, since: number): Promise<RecordsPage>;
   /** Merges records with last-writer-wins and tombstones. Returns how many actually changed. */
