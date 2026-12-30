@@ -13,6 +13,7 @@ import { useLedger } from './LedgerProvider';
 import { PageHeader } from './PageHeader';
 import { personName } from './people';
 import { Sheet } from './Sheet';
+import { ShareSection } from './ShareSection';
 
 export const ERASE_WORD = 'ERASE';
 
@@ -176,6 +177,8 @@ export function SettingsScreen() {
           {personError}
         </p>
       </Section>
+
+      <ShareSection />
 
       <Section title="Appearance">
         <div role="group" aria-label="Theme" className="flex gap-2">

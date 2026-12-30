@@ -16,6 +16,7 @@ import { useLedger } from './LedgerProvider';
 import { IconLink, PageHeader } from './PageHeader';
 import { PersonRow } from './PeopleRows';
 import { SettleSheet, type SettleTarget } from './SettleSheet';
+import { SyncChip } from './SyncChip';
 
 export function dueText(daysUntil: number): string {
   if (daysUntil < 0) {
@@ -83,7 +84,12 @@ export function HomeScreen() {
       <PageHeader
         eyebrow={`Hi ${me.name}`}
         title={household.name}
-        actions={<IconLink href="/settings" label="Settings" icon="gear" />}
+        actions={
+          <>
+            <SyncChip />
+            <IconLink href="/settings" label="Settings" icon="gear" />
+          </>
+        }
       />
 
       <section aria-labelledby="balance-heading" className={`rounded-sheet p-6 ${hero.tone}`}>
