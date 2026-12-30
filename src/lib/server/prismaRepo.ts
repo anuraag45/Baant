@@ -127,7 +127,7 @@ export class PrismaRepo implements LedgerRepo {
       }
       const householdId = invite.householdId;
 
-      let memberId: string;
+      let memberId = crypto.randomUUID();
       if ('memberId' in input.claim) {
         memberId = input.claim.memberId;
         if (!(await tx.member.findFirst({ where: { id: memberId, householdId }, select: { id: true } }))) {
@@ -136,8 +136,21 @@ export class PrismaRepo implements LedgerRepo {
         if (await tx.device.findFirst({ where: { householdId, memberId }, select: { id: true } })) {
           return { ok: false, reason: 'member_taken' } as const;
         }
-      } else {
-        memberId = crypto.randomUUID();
+      }
+
+      // Claim the use after the read-only checks and before any other write, so a redeem that
+      // loses the race leaves no stray member behind. The conditional update waits on the row
+      // lock of a concurrent claim and then sees usedCount = 1, so only one redeem of a
+      // single-use invite can win.
+      const claimed = await tx.invite.updateMany({
+        where: invite.multiUse ? { id: invite.id } : { id: invite.id, usedCount: 0 },
+        data: { usedCount: { increment: 1 } },
+      });
+      if (claimed.count === 0) {
+        return { ok: false, reason: 'used' } as const;
+      }
+
+      if ('newMemberName' in input.claim) {
         const house = await tx.household.update({
           where: { id: householdId },
           data: { counter: { increment: 1 } },
@@ -159,14 +172,6 @@ export class PrismaRepo implements LedgerRepo {
         });
       }
 
-      // Single-use invites are claimed with a conditional update so two redeems cannot both win.
-      const claimed = await tx.invite.updateMany({
-        where: invite.multiUse ? { id: invite.id } : { id: invite.id, usedCount: 0 },
-        data: { usedCount: { increment: 1 } },
-      });
-      if (claimed.count === 0) {
-        return { ok: false, reason: 'used' } as const;
-      }
       await tx.device.create({
         data: {
           id: crypto.randomUUID(),
