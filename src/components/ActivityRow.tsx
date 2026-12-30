@@ -6,6 +6,9 @@ import type { ActivityItem } from '@/lib/ledger/selectors';
 import { Icon } from './Icon';
 import { personName } from './people';
 
+/** How long after a swipe the browser's follow-up click is still ignored. */
+const SWIPE_CLICK_MS = 400;
+
 /** One line of the ledger in plain words. Becomes a button when `onOpen` is given. */
 export function ActivityRow({
   item,
@@ -125,6 +128,8 @@ export function ActivityRow({
         className={`relative flex w-full items-center bg-canvas ${dragging ? '' : 'transition-transform duration-200 motion-reduce:transition-none'}`}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined, touchAction: 'pan-y' }}
         onPointerDown={(event) => {
+          // A new press means any earlier swipe is over, so it cannot swallow this press's click.
+          swiped.current = false;
           // Mouse users have the Delete button. Swiping is a touch and pen shortcut.
           if (event.pointerType === 'mouse') {
             return;
@@ -136,7 +141,6 @@ export function ActivityRow({
             width: event.currentTarget.getBoundingClientRect().width || window.innerWidth,
             horizontal: null,
           };
-          swiped.current = false;
         }}
         onPointerMove={(event) => {
           const d = drag.current;
@@ -166,6 +170,10 @@ export function ActivityRow({
           reset();
           if (wasSwipe) {
             swiped.current = true;
+            // The click that ends a swipe arrives right away. If none comes, stop waiting for it.
+            window.setTimeout(() => {
+              swiped.current = false;
+            }, SWIPE_CLICK_MS);
             if (-moved >= SWIPE_AT) {
               onDelete();
             }

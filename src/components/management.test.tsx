@@ -97,6 +97,33 @@ describe('ActivityRow delete', () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it('does not let a short swipe swallow a later mouse click', () => {
+    const { item, members, me } = rowItem();
+    const onOpen = vi.fn();
+    const { container } = render(<ActivityRow item={item} members={members} meId={me} onOpen={onOpen} onDelete={() => {}} />);
+    const surface = container.querySelector('[style*="touch-action"]')!;
+    swipe(surface, 300, 240);
+    // A hybrid device: the next press is a mouse, and no click came for the swipe.
+    fireEvent.pointerDown(surface, { pointerId: 3, pointerType: 'mouse', clientX: 50, clientY: 100 });
+    fireEvent.click(screen.getByRole('button', { name: /^milk run/i }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting for the swipe\'s click after a moment', () => {
+    vi.useFakeTimers();
+    try {
+      const { item, members, me } = rowItem();
+      const onOpen = vi.fn();
+      const { container } = render(<ActivityRow item={item} members={members} meId={me} onOpen={onOpen} onDelete={() => {}} />);
+      swipe(container.querySelector('[style*="touch-action"]')!, 300, 240);
+      vi.advanceTimersByTime(500);
+      fireEvent.click(screen.getByRole('button', { name: /^milk run/i }));
+      expect(onOpen).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ignores swipes to the right and mostly vertical drags', () => {
     const { item, members, me } = rowItem();
     const onDelete = vi.fn();
