@@ -21,6 +21,11 @@ export type ReceiptDraft = ParsedDraft & { items: ReceiptItem[] };
 
 export type AiFailure = 'no_key' | 'quota' | 'timeout' | 'bad_output' | 'error';
 
+/** What the API routes can answer with, on top of the Gemini reasons. */
+export type RouteFailure = AiFailure | 'bad_input' | 'too_large';
+
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; reason: RouteFailure };
+
 export type AiResult<T> = { ok: true; data: T } | { ok: false; reason: AiFailure };
 
 export type ParseContext = {
