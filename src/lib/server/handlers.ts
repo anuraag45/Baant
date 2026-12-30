@@ -6,7 +6,7 @@ import type { Limiter } from './limiter';
 import { SharingUnavailableError, type DeviceInfo, type DeviceListItem, type LedgerRepo } from './repo';
 import { MAX_BODY_BYTES, belongsTo, idSchema, recordsSchema } from './schema';
 import { referencesKnownMembers, timestampsInRange } from './validate';
-import { DEFAULT_PUSH_PREFS, isPushEndpoint, notifyPushed, runReminders, type PushDeps } from './push';
+import { DEFAULT_PUSH_PREFS, isPushEndpoint, notifyPushed, runReminders, validPushKeys, type PushDeps } from './push';
 import { DEVICE_TOUCH_MS, hashToken, inviteExpiry, isExpired, looksLikeToken, newToken } from './tokens';
 
 /** Framework-free handlers for the sharing API. Routes only adapt Request and Response around these. */
@@ -527,7 +527,11 @@ export function handlePushSubscribe(authHeader: string | null, body: unknown, de
       return fail('unavailable');
     }
     const parsed = subscribeBody.safeParse(body ?? {});
-    if (!parsed.success || !isPushEndpoint(parsed.data.subscription.endpoint)) {
+    if (
+      !parsed.success ||
+      !isPushEndpoint(parsed.data.subscription.endpoint) ||
+      !validPushKeys(parsed.data.subscription.keys.p256dh, parsed.data.subscription.keys.auth)
+    ) {
       return fail('bad_input');
     }
     const { subscription, prefs } = parsed.data;

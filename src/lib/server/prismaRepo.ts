@@ -277,6 +277,9 @@ export class PrismaRepo implements LedgerRepo {
   async savePushSubscription(input: SavePushSubscriptionInput): Promise<void> {
     await this.db.$transaction(async (tx) => {
       // A browser endpoint belongs to one device: a new sign-in in the same browser takes it over.
+      // Deliberately not scoped to the household. The endpoint column is unique, and the same browser
+      // joining a second household is the normal reason for a clash. The endpoint URL is itself the
+      // push service's secret capability, so a stranger cannot guess it (see docs/PLAN.md).
       await tx.pushSubscription.deleteMany({ where: { endpoint: input.endpoint, deviceId: { not: input.deviceId } } });
       const device = await tx.device.findUnique({ where: { id: input.deviceId }, select: { id: true } });
       if (!device) {

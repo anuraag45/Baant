@@ -91,6 +91,21 @@ export function isPushEndpoint(value: string): boolean {
   );
 }
 
+/**
+ * The browser's subscription keys, as web-push checks them before it encrypts: the public key is
+ * 65 bytes and the auth secret at least 16 bytes, both base64url. A pair that fails this can never
+ * be sent to, and web-push reports it as a plain error with no status code.
+ */
+export function validPushKeys(p256dh: string, auth: string): boolean {
+  const base64url = /^[A-Za-z0-9_-]+$/;
+  return (
+    base64url.test(p256dh) &&
+    base64url.test(auth) &&
+    Buffer.from(p256dh, 'base64url').length === 65 &&
+    Buffer.from(auth, 'base64url').length >= 16
+  );
+}
+
 export function isGone(error: unknown): boolean {
   const status = (error as { statusCode?: number } | null)?.statusCode;
   return status === 404 || status === 410;
@@ -198,6 +213,12 @@ export async function deliver(
   const result: DeliverResult = { sent: 0, pruned: 0, failed: 0 };
   await Promise.all(
     jobs.map(async ({ sub, payload }) => {
+      if (!validPushKeys(sub.p256dh, sub.auth)) {
+        // Never sendable, and it would fail the same way on every run, so forget it.
+        await repo.removePushSubscriptionByEndpoint(sub.endpoint);
+        result.pruned += 1;
+        return;
+      }
       try {
         await transport({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(payload));
         result.sent += 1;

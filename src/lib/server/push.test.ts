@@ -24,6 +24,7 @@ import {
   owedPayload,
   pushFromEnv,
   settlementPayload,
+  validPushKeys,
   vapidFromEnv,
   type PushTarget,
   type PushTransport,
@@ -37,6 +38,9 @@ const PRIV = 'b'.repeat(43);
 const ENDPOINT_A = 'https://fcm.googleapis.com/fcm/send/aaa';
 const ENDPOINT_B = 'https://updates.push.services.mozilla.com/wpush/v2/bbb';
 const prefs: PushPrefs = { expenses: true, settlements: true, bills: true, owed: true, amounts: false, lang: 'english' };
+
+// Shaped like a real browser subscription: a 65 byte public key and a 16 byte auth secret.
+const KEYS = { p256dh: Buffer.alloc(65, 4).toString('base64url'), auth: Buffer.alloc(16, 7).toString('base64url') };
 
 type Sent = { target: PushTarget; payload: { title: string; body: string; url: string; tag: string } };
 
@@ -95,7 +99,7 @@ async function riyaId(): Promise<string> {
 }
 
 async function subscribeBoth(over: Partial<typeof prefs> = {}) {
-  const keys = { p256dh: 'p', auth: 'a' };
+  const keys = KEYS;
   expect((await handlePushSubscribe(bearer(a), { subscription: { endpoint: ENDPOINT_A, keys }, prefs }, deps)).status).toBe(200);
   expect(
     (await handlePushSubscribe(bearer(b), { subscription: { endpoint: ENDPOINT_B, keys }, prefs: { ...prefs, ...over } }, deps)).status,
@@ -179,7 +183,7 @@ describe('endpoints and keys', () => {
 });
 
 describe('subscribe', () => {
-  const keys = { p256dh: 'p', auth: 'a' };
+  const keys = KEYS;
 
   it('needs a device token, a push service endpoint and configured keys', async () => {
     expect((await handlePushSubscribe(null, { subscription: { endpoint: ENDPOINT_A, keys } }, deps)).status).toBe(401);
@@ -187,6 +191,20 @@ describe('subscribe', () => {
     expect((await handlePushSubscribe(bearer(a), { subscription: { endpoint: ENDPOINT_A } }, deps)).status).toBe(400);
     const off = { ...deps, push: null };
     expect((await handlePushSubscribe(bearer(a), { subscription: { endpoint: ENDPOINT_A, keys } }, off)).status).toBe(503);
+  });
+
+  it('refuses keys web-push could never encrypt for', async () => {
+    const bad = [
+      { p256dh: 'p', auth: 'a' },
+      { p256dh: KEYS.p256dh, auth: 'short' },
+      { p256dh: KEYS.auth, auth: KEYS.auth },
+      { p256dh: KEYS.p256dh + '!', auth: KEYS.auth },
+    ];
+    for (const keys of bad) {
+      expect((await handlePushSubscribe(bearer(a), { subscription: { endpoint: ENDPOINT_A, keys } }, deps)).status).toBe(400);
+    }
+    expect(await deps.repo.listPushSubscriptions('h1')).toEqual([]);
+    expect(validPushKeys(KEYS.p256dh, KEYS.auth)).toBe(true);
   });
 
   it('stores the subscription with defaults and removes it', async () => {
@@ -294,6 +312,17 @@ describe('triggers from sync', () => {
     failWith[ENDPOINT_B] = 503;
     await handleSync(bearer(a), { records: records({ expenses: [split('e1', 40_000, riya)] }) }, later);
     await expect(tasks[0]!()).resolves.toBeUndefined();
+  });
+
+  it('forgets a stored subscription with unusable keys instead of failing on it every time', async () => {
+    const riya = await riyaId();
+    await subscribeBoth();
+    const deviceB = (await deps.repo.listPushSubscriptions('h1')).find((s) => s.endpoint === ENDPOINT_B)!.deviceId;
+    // A row from before keys were checked.
+    await deps.repo.savePushSubscription({ deviceId: deviceB, endpoint: ENDPOINT_B, p256dh: 'junk', auth: 'junk', prefs, now: T0 });
+    await handleSync(bearer(a), { records: records({ expenses: [split('e1', 40_000, riya)] }) }, deps);
+    expect(sent).toHaveLength(0);
+    expect((await deps.repo.listPushSubscriptions('h1')).map((s) => s.endpoint)).toEqual([ENDPOINT_A]);
   });
 
   it('does nothing and never reads subscriptions when push is not configured', async () => {

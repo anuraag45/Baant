@@ -349,6 +349,7 @@ export class FileRepo implements LedgerRepo {
       if (!db.devices.some((d) => d.id === input.deviceId)) {
         return { result: undefined, dirty: false };
       }
+      // Not scoped to the household on purpose: an endpoint is one browser, wherever it signs in.
       db.push = (db.push ?? []).filter((p) => p.deviceId !== input.deviceId && p.endpoint !== input.endpoint);
       db.push.push({ ...input, createdAt: input.now });
       return { result: undefined, dirty: true };
