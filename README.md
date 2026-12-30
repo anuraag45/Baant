@@ -21,6 +21,7 @@ Requires Node 20+ (developed on Node 24, npm 11).
 | `AI_RATE_PER_MIN` | Optional. Gemini calls allowed per IP per minute. Default 10. |
 | `AI_DAILY_LIMIT` | Optional. Gemini calls allowed per day across all users of this server. Default 200. |
 | `AI_CACHE_FILE` | Optional. Path of the AI answer cache. Defaults to `.data/ai-cache.json`. Set `off` for memory only. |
+| `TRUST_PROXY` | Optional. Number of reverse proxies in front of the app (1 on Vercel or behind nginx). When unset, `X-Forwarded-For` is ignored and all callers share one rate limit bucket. |
 | `DATABASE_URL` | Optional PostgreSQL URL. When empty, shared households are stored in `.data/ledger.json`. When set, Prisma is used instead. |
 | `DATA_DIR` | Optional. Folder for the file adapter. Defaults to `.data/` in the project. |
 | `APP_ORIGIN` | Optional. Public origin used to build invite links, for example `https://baant.example`. Defaults to the address the request came to. |
@@ -44,7 +45,7 @@ A household lives on your phone first and works fully offline. Sharing is option
 
 There are no accounts. Identity is the member you chose, tied to a device token kept in that browser. Invite and device tokens are random 128-bit values and the server stores only their SHA-256 hashes. Without a server (or when sharing is off) nothing changes: the app is fully local.
 
-API (all JSON, no personal data is logged): `POST /api/households`, `POST /api/invites`, `POST /api/invites/peek`, `POST /api/invites/redeem`, `GET|POST /api/sync` with `Authorization: Bearer <device token>`. Requests are limited to 1 MB and 500 records.
+API (all JSON, no personal data is logged): `POST /api/households`, `POST /api/invites`, `POST /api/invites/peek`, `POST /api/invites/redeem`, `GET|POST /api/sync` and `POST /api/devices/leave` with `Authorization: Bearer <device token>`. A push is rejected if a timestamp is more than 5 minutes ahead of the server clock or if it names a person who is not a member. Each device is limited to 120 calls a minute. Requests are limited to 1 MB and 500 records.
 
 ### Storage
 
@@ -75,7 +76,9 @@ npx prisma db push         # quick start without migration files
 - Free-tier Gemini is rate limited. Local parsing covers common messages, and receipt photos need the API.
 - Last writer wins by each phone's clock, per record. If two people edit the same expense offline, the later edit is kept.
 - A person can be claimed once. If someone loses their phone they rejoin under a new name through a fresh link.
-- The Prisma repo is tested with a mocked client, not against a live database in this repository's CI.
+- The Prisma repo is tested with a mocked client, not against a live database. Treat PostgreSQL as unverified until you run it once against your own database. It has a unique constraint on one device per member, so a double claim fails instead of succeeding twice.
+- Device tokens do not expire. Settings can revoke the phone you are on (`POST /api/devices/leave`), but there is no way yet to remove another person's phone. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
+- The file adapter rereads `.data/ledger.json` on each request. It suits one household of a handful of people and a few phones, roughly tens of households. Use `DATABASE_URL` beyond that.
 - INR only.
 
 ## Paste anything, scan a receipt
