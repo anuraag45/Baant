@@ -46,8 +46,23 @@ export const STATEMENT_FORMATS = ['baant-statements-v1', 'hisaab-statements-v1']
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-export function statementRowKey(row: StatementRow, index: number): string {
-  return `statement-${row.bank}-${index}-${row.date}-${row.debitPaise}-${row.creditPaise}`;
+/** Small stable text hash (djb2, base 36) for building import keys. */
+function textHash(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) {
+    h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/**
+ * Key from what is on the line (date, amount, narration), not its position, so the same
+ * line is recognized in a re-download or an overlapping month. `occurrence` tells apart
+ * identical lines on one day (two chai payments of the same amount).
+ */
+export function statementRowKey(row: StatementRow, occurrence: number): string {
+  const note = row.note.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return `imp:${row.date}:${row.debitPaise}:${textHash(note)}:${occurrence}`;
 }
 
 /** Throws when the file is not a statement or any balance does not reconcile. */
@@ -119,6 +134,7 @@ export function draftsFromStatement(raw: unknown): StatementImportResult {
   }
 
   const drafts: DraftExpense[] = [];
+  const seen = new Map<string, number>();
   let skippedCredits = 0;
   statement.transactions.forEach((row, index) => {
     if (transferRows.has(index)) {
@@ -128,10 +144,13 @@ export function draftsFromStatement(raw: unknown): StatementImportResult {
       skippedCredits++;
       return;
     }
+    const base = statementRowKey(row, 0);
+    const occurrence = (seen.get(base) ?? 0) + 1;
+    seen.set(base, occurrence);
     const note = row.note.trim() || 'Bank transaction';
     const guess = categorize(note);
     drafts.push({
-      importKey: statementRowKey(row, index),
+      importKey: statementRowKey(row, occurrence),
       date: row.date,
       note,
       amountPaise: row.debitPaise,
