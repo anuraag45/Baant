@@ -112,7 +112,9 @@ Skipped:
 
 ## Known limits
 
-- Greedy settle-up gives a valid but not always minimal set of transfers.
+- Settle-up is exact (fewest payments) for up to 16 people with a balance. Larger groups fall back to a greedy plan. Payments are suggestions: a person can still settle one on one.
+- The conflict note cannot say who changed a record, because records carry no author. It is stored on the phone only.
+- Hinglish covers Home, the tab bar and nudges. Other screens stay in English.
 - Sync is last writer wins per record, decided by each phone's clock. Two people editing the same expense offline keep only the later edit, and a phone with a badly wrong clock can win or lose unfairly.
 - No accounts, so a lost device token means rejoining through a fresh invite link. A person who already joined cannot be claimed again, so the old entry stays "Already joined" and the person joins as a new name.
 - Soft-deleted records are purged from a phone after 30 days. A phone that was offline longer than that and still holds the live copy can bring a deleted expense back.
@@ -138,6 +140,8 @@ Done:
 - Phase 4, AI: local parser first, Gemini REST client with cache, rate limits and input caps, receipt scan, friendlier recap, graceful fallbacks.
 - Phase 5, sharing: Prisma schema (BigInt paise) and PostgreSQL repo, file repo in `.data/` as the default, hashed 128-bit invite and device tokens with 7 day expiry and single or multi use, create, invite, peek, redeem and sync API routes with zod validation and size limits, sync engine with a persistent offline queue, status chip (Synced, Syncing, Offline, Sync error with Retry), "Share with flatmates" and WhatsApp invite in Settings, join page with member picker, two- and three-phone convergence tests against the file repo, and a two-client smoke script. Hardening after review: future-timestamp and unknown-member rejection, proxy-aware rate limit keys, per-device limits, leave endpoint, unique claim constraint, hostile input tests.
 - v2 hosting: initial Prisma migration, real PostgreSQL runs of the repo contract and the sync smoke, a fix so a redeem that loses a single-use invite no longer leaves a stray member, `GET /api/health`, the serverless file-store guard, `vercel-build` with migrations over `DIRECT_URL`, and `docs/DEPLOY.md`.
+
+- v2 extras: minimal-transfer settle-up, payments filter, per-person summary page, sync conflict note and Hinglish labels (see V2 audit).
 
 Not done:
 

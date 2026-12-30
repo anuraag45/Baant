@@ -2,6 +2,17 @@
 
 Baant (बाँट, "to share") is shared money for Indian flatmates and friend groups. Log a shared expense in 3 taps, see exactly who owes whom, and settle on UPI in one tap.
 
+## Features
+
+- Quick add with equal, share-weighted or exact splits, edit any expense later.
+- Home shows who owes whom, one-tap UPI settle and WhatsApp nudge, and "Settle everything in N payments" (the fewest payments for the whole flat).
+- Tap a person for their summary: what they paid, their share by category, and the running balance with you.
+- Activity filters by person, category and Payments, with Undo on deletes.
+- Recurring bills, paste-anything and receipt parsing, statement import, month recap.
+- A note in Activity when a flatmate's newer edit replaced one of yours.
+- English or Hinglish labels (Settings, Language).
+- JSON backup and restore, CSV export, optional sharing across phones.
+
 ## Run it
 
 ```bash
