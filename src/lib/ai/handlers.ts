@@ -1,3 +1,4 @@
+import { clientIpFrom } from '@/lib/server/ip';
 import { z } from 'zod';
 import { MAX_PAISE } from './amountText';
 import { hasGeminiKey } from './gemini';
@@ -186,10 +187,9 @@ export async function handleRecap(body: unknown, deps: HandlerDeps): Promise<Rep
   return ok(data);
 }
 
-/** Best effort client address for the per-IP limiter. */
+/** Client address for the per-IP limiter. See clientIpFrom for how the header is trusted. */
 export function clientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwarded || request.headers.get('x-real-ip') || 'local';
+  return clientIpFrom(request);
 }
 
 export async function readJson(request: Request): Promise<unknown> {
