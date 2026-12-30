@@ -1,9 +1,11 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { LedgerRecords } from '@/lib/ledger/model';
 import type { Limiter } from './limiter';
 import { SharingUnavailableError, type DeviceInfo, type DeviceListItem, type LedgerRepo } from './repo';
 import { MAX_BODY_BYTES, belongsTo, idSchema, recordsSchema } from './schema';
 import { referencesKnownMembers, timestampsInRange } from './validate';
+import { DEFAULT_PUSH_PREFS, isPushEndpoint, notifyPushed, runReminders, type PushDeps } from './push';
 import { DEVICE_TOUCH_MS, hashToken, inviteExpiry, looksLikeToken, newToken } from './tokens';
 
 /** Framework-free handlers for the sharing API. Routes only adapt Request and Response around these. */
@@ -37,6 +39,10 @@ export type Deps = {
   ip?: string;
   /** Public origin for invite links, for example https://baant.example. */
   origin?: string;
+  /** Web push transport and public key. Missing when VAPID keys are not set: push is then a no-op. */
+  push?: PushDeps | null;
+  /** Shared secret for the reminder job. Missing means the job refuses every call. */
+  cronSecret?: string | null;
 };
 
 const STATUS: Record<Failure, number> = {
@@ -364,6 +370,20 @@ export function handleSync(authHeader: string | null, body: unknown, deps: Deps)
         return fail('bad_reference');
       }
       await deps.repo.upsertRecords(device.householdId, pushed, now);
+      if (deps.push) {
+        try {
+          await notifyPushed({
+            repo: deps.repo,
+            transport: deps.push.transport,
+            householdId: device.householdId,
+            actor: { deviceId: device.id, memberId: device.memberId },
+            before: current.records,
+            pushed,
+          });
+        } catch {
+          // A failed notification must never fail the sync that triggered it.
+        }
+      }
       if (pushed.members.some((m) => m.deletedAt !== undefined)) {
         // A removed person's phones stop working. Only members whose current record is removed count.
         await deps.repo.revokeRemovedMembersDevices(device.householdId);
@@ -416,6 +436,100 @@ export function handleRemoveDevice(authHeader: string | null, body: unknown, dep
     }
     await deps.repo.removeDevice(parsed.data.deviceId);
     return ok({ removed: true });
+  });
+}
+
+// ---------- web push ----------
+
+export type PushConfigData = { enabled: boolean; publicKey: string | null };
+
+/** Tells the browser whether this server can send push, and the public key it needs to subscribe. */
+export function handlePushConfig(deps: Deps): Reply<PushConfigData> {
+  return ok({ enabled: Boolean(deps.push), publicKey: deps.push?.publicKey ?? null });
+}
+
+const prefsBody = z.object({
+  expenses: z.boolean().default(DEFAULT_PUSH_PREFS.expenses),
+  settlements: z.boolean().default(DEFAULT_PUSH_PREFS.settlements),
+  bills: z.boolean().default(DEFAULT_PUSH_PREFS.bills),
+  owed: z.boolean().default(DEFAULT_PUSH_PREFS.owed),
+  amounts: z.boolean().default(DEFAULT_PUSH_PREFS.amounts),
+  lang: z.enum(['english', 'hinglish']).default(DEFAULT_PUSH_PREFS.lang),
+});
+
+const subscribeBody = z.object({
+  subscription: z.object({
+    endpoint: z.string().max(1000),
+    keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+  }),
+  prefs: prefsBody.default(DEFAULT_PUSH_PREFS),
+});
+
+/** Saves this phone's push subscription (or updates its preferences). */
+export function handlePushSubscribe(authHeader: string | null, body: unknown, deps: Deps): Promise<Reply<{ subscribed: true }>> {
+  return guarded(async () => {
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
+    }
+    if (deviceLimited(deps, auth.device)) {
+      return fail('rate_limited');
+    }
+    if (!deps.push) {
+      return fail('unavailable');
+    }
+    const parsed = subscribeBody.safeParse(body ?? {});
+    if (!parsed.success || !isPushEndpoint(parsed.data.subscription.endpoint)) {
+      return fail('bad_input');
+    }
+    const { subscription, prefs } = parsed.data;
+    await deps.repo.savePushSubscription({
+      deviceId: auth.device.id,
+      endpoint: subscription.endpoint,
+      p256dh: subscription.keys.p256dh,
+      auth: subscription.keys.auth,
+      prefs,
+      now: nowIso(deps),
+    });
+    return ok({ subscribed: true });
+  });
+}
+
+/** Stops notifications for this phone. Works even when push is not configured. */
+export function handlePushUnsubscribe(authHeader: string | null, deps: Deps): Promise<Reply<{ unsubscribed: true }>> {
+  return guarded(async () => {
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
+    }
+    await deps.repo.removePushSubscription(auth.device.id);
+    return ok({ unsubscribed: true });
+  });
+}
+
+function sameSecret(given: string, expected: string): boolean {
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export type ReminderData = { households: number; sent: number; pruned: number; skipped: number };
+
+/**
+ * The reminder job (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`). Refuses every call
+ * when CRON_SECRET is not set, so it can never be run by strangers by accident.
+ */
+export function handleCronReminders(authHeader: string | null, deps: Deps): Promise<Reply<ReminderData>> {
+  return guarded(async () => {
+    const secret = deps.cronSecret;
+    const given = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!secret || !given || !sameSecret(given, secret)) {
+      return fail('unauthorized');
+    }
+    if (!deps.push) {
+      return ok({ households: 0, sent: 0, pruned: 0, skipped: 0 });
+    }
+    return ok(await runReminders(deps.repo, deps.push.transport, nowIso(deps)));
   });
 }
 

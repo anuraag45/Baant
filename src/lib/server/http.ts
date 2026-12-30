@@ -1,4 +1,5 @@
 import { getRepo } from './index';
+import { pushFromEnv } from './push';
 import { clientIpFrom } from './ip';
 import { getDeviceLimiter, getOpenLimiter } from './limiter';
 import { fail, readLimitedJson, type Deps, type Reply } from './handlers';
@@ -7,7 +8,15 @@ import { fail, readLimitedJson, type Deps, type Reply } from './handlers';
 
 export async function depsFor(request: Request): Promise<Deps> {
   const origin = process.env.APP_ORIGIN?.trim() || new URL(request.url).origin;
-  return { repo: await getRepo(), limiter: getOpenLimiter(), deviceLimiter: getDeviceLimiter(), ip: clientIpFrom(request), origin };
+  return {
+    repo: await getRepo(),
+    limiter: getOpenLimiter(),
+    deviceLimiter: getDeviceLimiter(),
+    ip: clientIpFrom(request),
+    origin,
+    push: pushFromEnv(),
+    cronSecret: process.env.CRON_SECRET?.trim() || null,
+  };
 }
 
 export function respond<T>(reply: Reply<T>): Response {
