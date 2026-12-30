@@ -1,0 +1,145 @@
+// Optional shared-household storage. Used only when DATABASE_URL is set.
+// Without it, Baant stores shared households as JSON files in .data/ (see src/lib/server/fileRepo.ts).
+//
+// Conventions
+// - Money columns are BigInt paise (never floats).
+// - id, updatedAt and deletedAt exist on every shared record for last-writer-wins merging.
+// - Timestamps are canonical ISO strings (not DateTime) so the string comparison used by the
+//   merge on devices and on the server is identical. Dates are local YYYY-MM-DD strings.
+// - rev is a per-household counter bumped on every accepted change. Devices pull "rev > cursor".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Household {
+  id        String  @id
+  name      String
+  currency  String  @default("INR")
+  kind      String?
+  /// Highest rev handed out in this household (the sync cursor).
+  counter   Int     @default(0)
+  /// rev of this household record itself, like every other record below.
+  rev       Int     @default(0)
+  createdAt String
+  updatedAt String
+  deletedAt String?
+  /// False until a device pushes the household record itself (the row exists from registration).
+  hasRecord Boolean @default(false)
+
+  members     Member[]
+  expenses    Expense[]
+  settlements Settlement[]
+  recurring   Recurring[]
+  invites     Invite[]
+  devices     Device[]
+}
+
+model Member {
+  id          String    @id
+  householdId String
+  name        String
+  upiId       String?
+  phone       String?
+  rev         Int
+  createdAt   String
+  updatedAt   String
+  deletedAt   String?
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, rev])
+}
+
+model Expense {
+  id          String         @id
+  householdId String
+  date        String
+  note        String
+  amountPaise BigInt
+  paidBy      String
+  categoryId  String
+  source      String
+  recurringId String?
+  rev         Int
+  createdAt   String
+  updatedAt   String
+  deletedAt   String?
+  household   Household      @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  shares      ExpenseShare[]
+
+  @@index([householdId, rev])
+}
+
+model ExpenseShare {
+  expenseId String
+  memberId  String
+  paise     BigInt
+  expense   Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@id([expenseId, memberId])
+}
+
+model Settlement {
+  id          String    @id
+  householdId String
+  fromMember  String
+  toMember    String
+  paise       BigInt
+  date        String
+  method      String
+  rev         Int
+  createdAt   String
+  updatedAt   String
+  deletedAt   String?
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, rev])
+}
+
+model Recurring {
+  id          String    @id
+  householdId String
+  name        String
+  amountPaise BigInt
+  anchorDay   Int
+  nextDue     String
+  interval    String
+  paidBy      String
+  /// SplitSpec as JSON (equal, shares or exact). Exact amounts inside are integer paise.
+  split       Json
+  categoryId  String
+  rev         Int
+  createdAt   String
+  updatedAt   String
+  deletedAt   String?
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, rev])
+}
+
+/// Only the SHA-256 of the invite token is stored.
+model Invite {
+  id          String    @id
+  householdId String
+  tokenHash   String    @unique
+  expiresAt   String
+  multiUse    Boolean   @default(true)
+  usedCount   Int       @default(0)
+  createdAt   String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+}
+
+/// One row per phone that joined. Only the SHA-256 of the device token is stored.
+model Device {
+  id          String    @id
+  householdId String
+  memberId    String?
+  tokenHash   String    @unique
+  createdAt   String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+}

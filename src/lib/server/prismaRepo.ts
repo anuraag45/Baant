@@ -1,0 +1,280 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { pickNewer } from '@/lib/ledger/merge';
+import type { LedgerRecords } from '@/lib/ledger/model';
+import {
+  expenseFromRow,
+  expenseToRow,
+  householdFromRow,
+  householdToRow,
+  memberFromRow,
+  memberToRow,
+  recurringFromRow,
+  recurringToRow,
+  settlementFromRow,
+  settlementToRow,
+  sharesToRows,
+} from './prismaMap';
+import { sameRecord } from './recordUtil';
+import { emptyRecords } from './schema';
+import { checkInvite, inviteExpiry } from './tokens';
+import type {
+  CreateHouseholdInput,
+  CreateHouseholdResult,
+  CreateInviteInput,
+  DeviceInfo,
+  LedgerRepo,
+  PeekResult,
+  RecordsPage,
+  RedeemInput,
+  RedeemResult,
+} from './repo';
+
+type Tx = Prisma.TransactionClient;
+type Existing = { id: string; updatedAt: string; deletedAt?: string };
+
+/** PostgreSQL storage through Prisma. Selected only when DATABASE_URL is set. */
+export class PrismaRepo implements LedgerRepo {
+  constructor(private readonly db: PrismaClient) {}
+
+  async createHousehold(input: CreateHouseholdInput): Promise<CreateHouseholdResult> {
+    return this.db.$transaction(async (tx) => {
+      if (await tx.household.findUnique({ where: { id: input.householdId }, select: { id: true } })) {
+        return { ok: false, reason: 'exists' } as const;
+      }
+      await tx.household.create({
+        data: { id: input.householdId, name: input.name, createdAt: input.now, updatedAt: input.now },
+      });
+      await tx.device.create({
+        data: {
+          id: crypto.randomUUID(),
+          householdId: input.householdId,
+          memberId: input.memberId,
+          tokenHash: input.deviceTokenHash,
+          createdAt: input.now,
+        },
+      });
+      await tx.invite.create({
+        data: {
+          id: crypto.randomUUID(),
+          householdId: input.householdId,
+          tokenHash: input.inviteTokenHash,
+          expiresAt: inviteExpiry(input.now),
+          multiUse: true,
+          createdAt: input.now,
+        },
+      });
+      return { ok: true } as const;
+    });
+  }
+
+  async createInvite(input: CreateInviteInput): Promise<void> {
+    await this.db.invite.create({
+      data: {
+        id: crypto.randomUUID(),
+        householdId: input.householdId,
+        tokenHash: input.tokenHash,
+        expiresAt: inviteExpiry(input.now),
+        multiUse: input.multiUse,
+        createdAt: input.now,
+      },
+    });
+  }
+
+  async peekInvite(inviteTokenHash: string, now: string): Promise<PeekResult> {
+    const invite = await this.db.invite.findUnique({
+      where: { tokenHash: inviteTokenHash },
+      include: { household: { include: { members: true, devices: true } } },
+    });
+    if (!invite) {
+      return { ok: false, reason: 'invalid' };
+    }
+    const check = checkInvite(invite, now);
+    if (!check.ok) {
+      return check;
+    }
+    const { household } = invite;
+    const taken = new Set(household.devices.map((d) => d.memberId));
+    return {
+      ok: true,
+      householdName: household.name,
+      members: [...household.members]
+        .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1))
+        .map((m) => ({ id: m.id, name: m.name, taken: taken.has(m.id) })),
+    };
+  }
+
+  async redeemInvite(input: RedeemInput): Promise<RedeemResult> {
+    return this.db.$transaction(async (tx) => {
+      const invite = await tx.invite.findUnique({ where: { tokenHash: input.inviteTokenHash } });
+      if (!invite) {
+        return { ok: false, reason: 'invalid' } as const;
+      }
+      const check = checkInvite(invite, input.now);
+      if (!check.ok) {
+        return check;
+      }
+      const householdId = invite.householdId;
+
+      let memberId: string;
+      if ('memberId' in input.claim) {
+        memberId = input.claim.memberId;
+        if (!(await tx.member.findFirst({ where: { id: memberId, householdId }, select: { id: true } }))) {
+          return { ok: false, reason: 'unknown_member' } as const;
+        }
+        if (await tx.device.findFirst({ where: { householdId, memberId }, select: { id: true } })) {
+          return { ok: false, reason: 'member_taken' } as const;
+        }
+      } else {
+        memberId = crypto.randomUUID();
+        const house = await tx.household.update({
+          where: { id: householdId },
+          data: { counter: { increment: 1 } },
+          select: { counter: true },
+        });
+        await tx.member.create({
+          data: {
+            ...memberToRow(
+              {
+                id: memberId,
+                householdId,
+                name: input.claim.newMemberName,
+                createdAt: input.now,
+                updatedAt: input.now,
+              },
+              house.counter,
+            ),
+          },
+        });
+      }
+
+      // Single-use invites are claimed with a conditional update so two redeems cannot both win.
+      const claimed = await tx.invite.updateMany({
+        where: invite.multiUse ? { id: invite.id } : { id: invite.id, usedCount: 0 },
+        data: { usedCount: { increment: 1 } },
+      });
+      if (claimed.count === 0) {
+        return { ok: false, reason: 'used' } as const;
+      }
+      await tx.device.create({
+        data: {
+          id: crypto.randomUUID(),
+          householdId,
+          memberId,
+          tokenHash: input.deviceTokenHash,
+          createdAt: input.now,
+        },
+      });
+      return { ok: true, householdId, memberId } as const;
+    });
+  }
+
+  async findDevice(tokenHash: string): Promise<DeviceInfo | null> {
+    const device = await this.db.device.findUnique({ where: { tokenHash } });
+    return device ? { id: device.id, householdId: device.householdId, memberId: device.memberId } : null;
+  }
+
+  async getRecords(householdId: string, since: number): Promise<RecordsPage> {
+    return this.db.$transaction(async (tx) => readPage(tx, householdId, since));
+  }
+
+  async upsertRecords(
+    householdId: string,
+    records: LedgerRecords,
+    _now: string,
+  ): Promise<{ changed: number; cursor: number }> {
+    void _now;
+    const total =
+      records.households.length +
+      records.members.length +
+      records.expenses.length +
+      records.settlements.length +
+      records.recurring.length;
+    return this.db.$transaction(async (tx) => {
+      // Reserving revs up front also locks the household row, so concurrent pushes queue up.
+      const house = await tx.household.update({
+        where: { id: householdId },
+        data: { counter: { increment: Math.max(total, 0) } },
+        select: { counter: true },
+      });
+      let next = house.counter - total;
+      let changed = 0;
+      const take = <T extends Existing>(existing: T | null, incoming: T): T | null => {
+        if (!existing) {
+          return incoming;
+        }
+        const winner = pickNewer(existing, incoming);
+        return winner === existing || sameRecord(winner, existing) ? null : winner;
+      };
+
+      for (const incoming of records.households) {
+        const existing = await tx.household.findUnique({ where: { id: incoming.id } });
+        const old = existing?.hasRecord ? householdFromRow(existing) : null;
+        const winner = take<Existing & typeof incoming>(old, incoming);
+        if (winner) {
+          const { id, ...data } = householdToRow(winner, ++next);
+          await tx.household.update({ where: { id }, data });
+          changed += 1;
+        }
+      }
+      for (const incoming of records.members) {
+        const existing = await tx.member.findUnique({ where: { id: incoming.id } });
+        const winner = take(existing ? memberFromRow(existing) : null, incoming);
+        if (winner) {
+          const row = memberToRow(winner, ++next);
+          await tx.member.upsert({ where: { id: row.id }, create: row, update: row });
+          changed += 1;
+        }
+      }
+      for (const incoming of records.expenses) {
+        const existing = await tx.expense.findUnique({ where: { id: incoming.id }, include: { shares: true } });
+        const winner = take(existing ? expenseFromRow(existing) : null, incoming);
+        if (winner) {
+          const row = expenseToRow(winner, ++next);
+          const shares = sharesToRows(winner);
+          await tx.expense.upsert({
+            where: { id: row.id },
+            create: { ...row, shares: { create: shares } },
+            update: { ...row, shares: { deleteMany: {}, create: shares } },
+          });
+          changed += 1;
+        }
+      }
+      for (const incoming of records.settlements) {
+        const existing = await tx.settlement.findUnique({ where: { id: incoming.id } });
+        const winner = take(existing ? settlementFromRow(existing) : null, incoming);
+        if (winner) {
+          const row = settlementToRow(winner, ++next);
+          await tx.settlement.upsert({ where: { id: row.id }, create: row, update: row });
+          changed += 1;
+        }
+      }
+      for (const incoming of records.recurring) {
+        const existing = await tx.recurring.findUnique({ where: { id: incoming.id } });
+        const winner = take(existing ? recurringFromRow(existing) : null, incoming);
+        if (winner) {
+          const row = recurringToRow(winner, ++next);
+          await tx.recurring.upsert({ where: { id: row.id }, create: row, update: row });
+          changed += 1;
+        }
+      }
+      return { changed, cursor: house.counter };
+    });
+  }
+}
+
+async function readPage(tx: Tx, householdId: string, since: number): Promise<RecordsPage> {
+  const house = await tx.household.findUnique({ where: { id: householdId } });
+  const records = emptyRecords();
+  if (!house) {
+    return { records, cursor: 0 };
+  }
+  const where = { householdId, rev: { gt: since } };
+  if (house.hasRecord && house.rev > since) {
+    records.households.push(householdFromRow(house));
+  }
+  records.members = (await tx.member.findMany({ where })).map(memberFromRow);
+  records.expenses = (await tx.expense.findMany({ where, include: { shares: true } })).map(expenseFromRow);
+  records.settlements = (await tx.settlement.findMany({ where })).map(settlementFromRow);
+  records.recurring = (await tx.recurring.findMany({ where })).map(recurringFromRow);
+  return { records, cursor: house.counter };
+}

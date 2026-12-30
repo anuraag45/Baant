@@ -1,0 +1,293 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { LedgerRecords } from '@/lib/ledger/model';
+import { pickNewer } from '@/lib/ledger/merge';
+import { sameRecord } from './recordUtil';
+import { emptyRecords } from './schema';
+import { checkInvite, inviteExpiry } from './tokens';
+import type {
+  CreateHouseholdInput,
+  CreateHouseholdResult,
+  CreateInviteInput,
+  DeviceInfo,
+  LedgerRepo,
+  PeekResult,
+  RecordsPage,
+  RedeemInput,
+  RedeemResult,
+} from './repo';
+
+type Slot<T> = { rev: number; record: T };
+type Table<T> = Record<string, Slot<T>>;
+type Kind = keyof LedgerRecords;
+const KINDS: Kind[] = ['households', 'members', 'expenses', 'settlements', 'recurring'];
+
+type HouseholdData = {
+  id: string;
+  name: string;
+  counter: number;
+  tables: { [K in Kind]: Table<LedgerRecords[K][number]> };
+};
+
+type InviteRow = {
+  householdId: string;
+  tokenHash: string;
+  expiresAt: string;
+  multiUse: boolean;
+  usedCount: number;
+  createdAt: string;
+};
+
+type DeviceRow = DeviceInfo & { tokenHash: string; createdAt: string };
+
+type Db = {
+  version: 1;
+  households: Record<string, HouseholdData>;
+  invites: InviteRow[];
+  devices: DeviceRow[];
+};
+
+const FILE_NAME = 'ledger.json';
+
+/** One queue per file so overlapping requests in this process never interleave their writes. */
+const queues = new Map<string, Promise<unknown>>();
+
+function emptyDb(): Db {
+  return { version: 1, households: {}, invites: [], devices: [] };
+}
+
+function emptyTables(): HouseholdData['tables'] {
+  return { households: {}, members: {}, expenses: {}, settlements: {}, recurring: {} };
+}
+
+/**
+ * Default storage: one JSON file in `.data/`. Each change is read, applied and written back
+ * under a mutex, and written to a temp file then renamed so a crash never leaves half a file.
+ * Fine for one server process (local, a VPS). Not for serverless hosting.
+ */
+export class FileRepo implements LedgerRepo {
+  private readonly file: string;
+
+  constructor(dir: string) {
+    this.file = path.join(path.resolve(dir), FILE_NAME);
+  }
+
+  private async read(): Promise<Db> {
+    try {
+      const parsed = JSON.parse(await fs.readFile(this.file, 'utf8')) as Db;
+      return parsed.version === 1 ? parsed : emptyDb();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return emptyDb();
+      }
+      throw error;
+    }
+  }
+
+  private async write(db: Db): Promise<void> {
+    await fs.mkdir(path.dirname(this.file), { recursive: true });
+    const temp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(db), { mode: 0o600 });
+    await fs.rename(temp, this.file);
+  }
+
+  /** Runs `work` on the current data while holding the lock. Writes only when `work` says it changed something. */
+  private run<T>(work: (db: Db) => { result: T; dirty: boolean }): Promise<T> {
+    const previous = queues.get(this.file) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      const db = await this.read();
+      const { result, dirty } = work(db);
+      if (dirty) {
+        await this.write(db);
+      }
+      return result;
+    });
+    queues.set(
+      this.file,
+      next.catch(() => undefined),
+    );
+    return next;
+  }
+
+  createHousehold(input: CreateHouseholdInput): Promise<CreateHouseholdResult> {
+    return this.run<CreateHouseholdResult>((db) => {
+      if (db.households[input.householdId]) {
+        return { result: { ok: false, reason: 'exists' }, dirty: false };
+      }
+      db.households[input.householdId] = {
+        id: input.householdId,
+        name: input.name,
+        counter: 0,
+        tables: emptyTables(),
+      };
+      db.devices.push({
+        id: randomUUID(),
+        householdId: input.householdId,
+        memberId: input.memberId,
+        tokenHash: input.deviceTokenHash,
+        createdAt: input.now,
+      });
+      db.invites.push({
+        householdId: input.householdId,
+        tokenHash: input.inviteTokenHash,
+        expiresAt: inviteExpiry(input.now),
+        multiUse: true,
+        usedCount: 0,
+        createdAt: input.now,
+      });
+      return { result: { ok: true }, dirty: true };
+    });
+  }
+
+  createInvite(input: CreateInviteInput): Promise<void> {
+    return this.run((db) => {
+      db.invites.push({
+        householdId: input.householdId,
+        tokenHash: input.tokenHash,
+        expiresAt: inviteExpiry(input.now),
+        multiUse: input.multiUse,
+        usedCount: 0,
+        createdAt: input.now,
+      });
+      return { result: undefined, dirty: true };
+    });
+  }
+
+  peekInvite(inviteTokenHash: string, now: string): Promise<PeekResult> {
+    return this.run<PeekResult>((db) => {
+      const invite = db.invites.find((i) => i.tokenHash === inviteTokenHash);
+      const house = invite ? db.households[invite.householdId] : undefined;
+      if (!invite || !house) {
+        return { result: { ok: false, reason: 'invalid' }, dirty: false };
+      }
+      const check = checkInvite(invite, now);
+      if (!check.ok) {
+        return { result: check, dirty: false };
+      }
+      return {
+        result: {
+          ok: true,
+          householdName: house.tables.households[house.id]?.record.name ?? house.name,
+          members: liveMembers(house).map((m) => ({
+            id: m.id,
+            name: m.name,
+            taken: db.devices.some((d) => d.householdId === house.id && d.memberId === m.id),
+          })),
+        },
+        dirty: false,
+      };
+    });
+  }
+
+  redeemInvite(input: RedeemInput): Promise<RedeemResult> {
+    return this.run<RedeemResult>((db) => {
+      const invite = db.invites.find((i) => i.tokenHash === input.inviteTokenHash);
+      const house = invite ? db.households[invite.householdId] : undefined;
+      if (!invite || !house) {
+        return { result: { ok: false, reason: 'invalid' }, dirty: false };
+      }
+      const check = checkInvite(invite, input.now);
+      if (!check.ok) {
+        return { result: check, dirty: false };
+      }
+
+      let memberId: string;
+      if ('memberId' in input.claim) {
+        memberId = input.claim.memberId;
+        if (!liveMembers(house).some((m) => m.id === memberId)) {
+          return { result: { ok: false, reason: 'unknown_member' }, dirty: false };
+        }
+        if (db.devices.some((d) => d.householdId === house.id && d.memberId === memberId)) {
+          return { result: { ok: false, reason: 'member_taken' }, dirty: false };
+        }
+      } else {
+        memberId = randomUUID();
+        const record = {
+          id: memberId,
+          householdId: house.id,
+          name: input.claim.newMemberName,
+          createdAt: input.now,
+          updatedAt: input.now,
+        };
+        house.counter += 1;
+        house.tables.members[memberId] = { rev: house.counter, record };
+      }
+
+      invite.usedCount += 1;
+      db.devices.push({
+        id: randomUUID(),
+        householdId: house.id,
+        memberId,
+        tokenHash: input.deviceTokenHash,
+        createdAt: input.now,
+      });
+      return { result: { ok: true, householdId: house.id, memberId }, dirty: true };
+    });
+  }
+
+  findDevice(tokenHash: string): Promise<DeviceInfo | null> {
+    return this.run((db) => {
+      const device = db.devices.find((d) => d.tokenHash === tokenHash);
+      return {
+        result: device ? { id: device.id, householdId: device.householdId, memberId: device.memberId } : null,
+        dirty: false,
+      };
+    });
+  }
+
+  getRecords(householdId: string, since: number): Promise<RecordsPage> {
+    return this.run((db) => ({ result: pageOf(db.households[householdId], since), dirty: false }));
+  }
+
+  upsertRecords(
+    householdId: string,
+    records: LedgerRecords,
+    _now: string,
+  ): Promise<{ changed: number; cursor: number }> {
+    void _now;
+    return this.run((db) => {
+      const house = db.households[householdId];
+      if (!house) {
+        return { result: { changed: 0, cursor: 0 }, dirty: false };
+      }
+      let changed = 0;
+      for (const kind of KINDS) {
+        const table = house.tables[kind] as Table<{ id: string; updatedAt: string; deletedAt?: string }>;
+        for (const incoming of records[kind]) {
+          const existing = table[incoming.id];
+          const winner = existing ? pickNewer(existing.record, incoming) : incoming;
+          if (existing && (winner === existing.record || sameRecord(winner, existing.record))) {
+            continue;
+          }
+          house.counter += 1;
+          table[incoming.id] = { rev: house.counter, record: winner };
+          changed += 1;
+        }
+      }
+      return { result: { changed, cursor: house.counter }, dirty: changed > 0 };
+    });
+  }
+}
+
+function liveMembers(house: HouseholdData) {
+  return Object.values(house.tables.members)
+    .map((slot) => slot.record)
+    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1));
+}
+
+function pageOf(house: HouseholdData | undefined, since: number): RecordsPage {
+  const records = emptyRecords();
+  if (!house) {
+    return { records, cursor: 0 };
+  }
+  for (const kind of KINDS) {
+    const list = records[kind] as unknown[];
+    for (const slot of Object.values(house.tables[kind])) {
+      if (slot.rev > since) {
+        list.push(slot.record);
+      }
+    }
+  }
+  return { records, cursor: house.counter };
+}
