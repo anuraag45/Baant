@@ -1,0 +1,87 @@
+# Baant plan
+
+## Niche and target user
+
+Baant (बाँट, "to share") is shared money for Indian flatmates and friend groups who live or travel together.
+
+The target user is 22 to 32 years old, in a metro such as Bengaluru, Pune or Delhi NCR, and shares a flat with 2 to 5 people or goes on trips with a friend group. Today they use a WhatsApp group, a Splitwise free plan with ads and limits, and UPI apps that know nothing about the group.
+
+Why this niche: it is where three existing projects overlap most.
+
+- Khata is a shared ledger for a few people.
+- Hisaab has paise-exact split, settle, bill, UPI and WhatsApp logic that is already tested.
+- FinAllytics has Gemini receipt and statement understanding.
+
+Single-person budgeting, health scores, investment-style analytics and interest-bearing loans do not serve this user and are dropped.
+
+Promise: log a shared expense in 3 taps, see exactly who owes whom, settle on UPI in one tap.
+
+## Core loops
+
+1. Quick add. Amount keypad first. Defaults: paid by me, split equally among the household, date today, category guessed locally from the note. Save is one tap. A Details sheet covers unequal split (shares or exact), payer, date and category.
+2. Home, "Who owes whom". One big net balance ("You get Rs 2,340", "You owe Rs 800", "All settled"), a row per person, one-tap Settle (UPI deep link with amount prefilled, then mark as settled) and one-tap Nudge (polite WhatsApp message, English with a Hinglish option).
+3. Recurring household bills: rent, wifi, electricity, maid, milk, gas cylinder. Auto-split on the due date with day-anchor clamping (31st becomes Feb 28). A "Due soon" strip on Home. Rent supports unequal shares.
+4. Paste-anything AI. Paste a WhatsApp message or UPI SMS, or upload a receipt photo, and get draft expenses to confirm in one tap. Local rules parse first. Gemini is called only when local confidence is low or an image is given.
+5. Month recap. A plain-language summary computed locally ("Rent and food were 71% of Rs 48,200"). Gemini can optionally rewrite it in friendlier prose, cached per month.
+6. Sharing. An invite link gives each flatmate the same ledger through optional server sync. Everything works offline without a server.
+
+Also: friend IOU as a 2-person household (interest-free, partial repayments), CSV export that is safe against formula injection, JSON backup and restore, and statement CSV import to bulk-add shared expenses.
+
+## Data model
+
+Money is integer paise everywhere. Dates are local YYYY-MM-DD strings.
+
+- Household: id, name, createdAt, currency `INR`.
+- Member: id, householdId, name, upiId?, phone?, isMe (local only).
+- Expense: id, householdId, date, note, amountPaise, paidBy, shares[{memberId, paise}], categoryId, source (`manual`, `ai`, `import`, `recurring`), recurringId?, createdAt, updatedAt, deletedAt?.
+- Settlement: id, householdId, from, to, paise, date, method (`upi`, `cash`, `other`), deletedAt?.
+- Recurring: id, householdId, name, amountPaise, anchorDay, nextDue, interval (`monthly`, `yearly`), paidBy, split {mode `equal`, `shares` or `exact`, weights or paise}, categoryId.
+- Categories: rent, groceries, food, utilities, internet, househelp, travel, fun, other.
+
+Sync is append-only per-entity records with id and updatedAt, plus tombstones. Merge is per-id last writer wins by updatedAt, with ties broken by id. `mergeLedgers(a, b)` is pure and tested for commutativity and idempotence.
+
+Server persistence uses BigInt paise columns in a Prisma PostgreSQL schema, with a JSON file adapter in `.data/` when `DATABASE_URL` is unset. The server stores a record set per household. Invite tokens are random 128-bit values stored hashed. There are no accounts. Identity is the member chosen on join, with a device token in localStorage.
+
+## Module map
+
+| Path | Ported from |
+| --- | --- |
+| `src/lib/core/{money,dates,splits,loans,links,csv}.ts` | Hisaab `money`, `dates`, `splits`, `finance`, reformatted with the same behavior and tests ported |
+| `src/lib/core/statementImport.ts` | Hisaab `statementImport`, adapted to the Expense model |
+| `src/lib/ledger/*` (model, store, selectors, recurring, merge) | Hisaab `model`, `store`, `selectors` (versioned local store, unreadable-data preservation) plus the Khata shared-ledger idea |
+| `src/lib/categorize.ts` | FinAllytics `ml-categorizer`, rewritten with Indian vocabulary (Swiggy, Zomato, Blinkit, Zepto, BigBasket, Ola, Uber, Rapido, IRCTC, Jio, Airtel, BESCOM) |
+| `src/lib/ai/*` (local parser, Gemini client, cache, quota guard) | FinAllytics receipt scan and recap idea, rewritten with REST fetch and structured JSON output |
+| `src/lib/server/*` (Prisma schema, file adapter, invite tokens) | Khata server and PostgreSQL idea, redone as Next route handlers |
+| UI | New: Tailwind, Radix primitives where needed, lucide-react icons |
+
+## UX principles
+
+- Mobile first, thumb zone. Bottom tab bar (Home, Add as a center button, Bills, Activity). Content column up to 480px wide on desktop. 44px minimum touch targets.
+- Fastest path first. Add opens a numeric keypad with a Rs prefix and shows the per-person share live, using largest-remainder allocation so paise always sum.
+- Forgiving. Destructive actions use a 6 second Undo toast instead of confirm dialogs. Any expense can be edited. Deleted items stay in a 30-day "Recently deleted" list. Drafts survive a reload.
+- Money display. Indian grouping, Rs symbol, lakh and crore compact on big tiles. Color is never the only signal: icons and words ("owes you", "you owe").
+- Empty states teach. First run is a 3-step setup (name the household, add flatmates, add the first expense) with a demo-data toggle. Each empty list has one primary action.
+- Loading and errors. Skeletons rather than spinners, optimistic local writes, an offline banner. AI failures say "Couldn't read that, enter manually" and prefill whatever was parsed. A quota hit shows a friendly message and the local parser still works.
+- Accessibility. Semantic landmarks, labelled inputs, focus rings, aria-live on toasts and the share preview, reduced motion respected, AA contrast in light and dark, no hover-only actions, text scales to 200%.
+- Copy is short and human: "You owe Riya Rs 300", not "Net payable".
+- Performance. Target under 150 KB first-load JS on Home. No charting library on Home.
+
+## Build order
+
+1. Scaffold and money core: Next.js, TypeScript strict, Tailwind, Vitest, ported and tested core logic, this plan.
+2. Ledger: model, versioned local store, selectors, recurring bills, merge, categorizer, statement import.
+3. App UI: Home, quick add, settle and nudge, bills, activity, first-run setup, undo, PWA shell.
+4. AI: local parser, Gemini client with cache and quota guard, receipt upload, month recap.
+5. Sharing and polish: server adapters, invite links, sync, export and backup, accessibility and performance pass.
+
+## Dropped
+
+Personal budgets, account balances and net worth, financial health score, spending-behavior charts, personalized recommendations, Clerk, Arcjet, Resend emails, Inngest, US merchants and dollar vocabulary, and interest-bearing loans in the UI. The loan interest math is ported and tested, but only the interest-free IOU is shown.
+
+## Known limits
+
+- Greedy settle-up gives a valid but not always minimal set of transfers.
+- Sync is last writer wins per record. Two people editing the same expense offline keep only the later edit.
+- No accounts, so a lost device token means rejoining through the invite link.
+- Gemini free tier is rate limited. Local parsing covers the common cases, and image reading needs the API.
+- Amounts are INR only.
