@@ -14,7 +14,7 @@ import {
   settlementToRow,
   sharesToRows,
 } from './prismaMap';
-import { sameRecord } from './recordUtil';
+import { sameRecord } from '@/lib/ledger/canonical';
 import { emptyRecords } from './schema';
 import { checkInvite, inviteExpiry } from './tokens';
 import type {

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { LedgerRecords } from '@/lib/ledger/model';
 import { pickNewer } from '@/lib/ledger/merge';
-import { sameRecord } from './recordUtil';
+import { sameRecord } from '@/lib/ledger/canonical';
 import { emptyRecords } from './schema';
 import { checkInvite, inviteExpiry } from './tokens';
 import type {

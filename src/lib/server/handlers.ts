@@ -28,6 +28,8 @@ export type Deps = {
   now?: () => string;
   limiter?: Limiter;
   ip?: string;
+  /** Public origin for invite links, for example https://baant.example. */
+  origin?: string;
 };
 
 const STATUS: Record<Failure, number> = {
@@ -84,7 +86,17 @@ const createBody = z.object({
   memberId: idSchema.optional(),
 });
 
-export type CreateData = { householdId: string; deviceToken: string; inviteToken: string; inviteExpiresAt: string };
+export type CreateData = {
+  householdId: string;
+  deviceToken: string;
+  inviteToken: string;
+  inviteUrl: string;
+  inviteExpiresAt: string;
+};
+
+export function inviteUrlFor(deps: Deps, token: string): string {
+  return `${(deps.origin ?? '').replace(/\/$/, '')}/join/${token}`;
+}
 
 export function handleCreateHousehold(body: unknown, deps: Deps): Promise<Reply<CreateData>> {
   return guarded(async () => {
@@ -113,6 +125,7 @@ export function handleCreateHousehold(body: unknown, deps: Deps): Promise<Reply<
       householdId: parsed.data.householdId,
       deviceToken,
       inviteToken,
+      inviteUrl: inviteUrlFor(deps, inviteToken),
       inviteExpiresAt: inviteExpiry(now),
     });
   });
@@ -132,7 +145,7 @@ export async function authenticate(header: string | null, repo: LedgerRepo): Pro
 
 const inviteBody = z.object({ multiUse: z.boolean().optional() });
 
-export type InviteData = { inviteToken: string; expiresAt: string };
+export type InviteData = { inviteToken: string; inviteUrl: string; expiresAt: string };
 
 export function handleCreateInvite(authHeader: string | null, body: unknown, deps: Deps): Promise<Reply<InviteData>> {
   return guarded(async () => {
@@ -152,7 +165,7 @@ export function handleCreateInvite(authHeader: string | null, body: unknown, dep
       multiUse: parsed.data.multiUse ?? true,
       now,
     });
-    return ok({ inviteToken, expiresAt: inviteExpiry(now) });
+    return ok({ inviteToken, inviteUrl: inviteUrlFor(deps, inviteToken), expiresAt: inviteExpiry(now) });
   });
 }
 
