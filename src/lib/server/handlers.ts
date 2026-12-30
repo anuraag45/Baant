@@ -515,7 +515,7 @@ function sameSecret(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-export type ReminderData = { households: number; sent: number; pruned: number; skipped: number };
+export type ReminderData = { households: number; sent: number; pruned: number; skipped: number; failed: number };
 
 /**
  * The reminder job (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`). Refuses every call
@@ -529,7 +529,7 @@ export function handleCronReminders(authHeader: string | null, deps: Deps): Prom
       return fail('unauthorized');
     }
     if (!deps.push) {
-      return ok({ households: 0, sent: 0, pruned: 0, skipped: 0 });
+      return ok({ households: 0, sent: 0, pruned: 0, skipped: 0, failed: 0 });
     }
     return ok(await runReminders(deps.repo, deps.push.transport, nowIso(deps)));
   });

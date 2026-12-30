@@ -342,6 +342,10 @@ export class PrismaRepo implements LedgerRepo {
     return result.count === 1;
   }
 
+  async releaseReminder(householdId: string, key: string): Promise<void> {
+    await this.db.pushReminder.deleteMany({ where: { householdId, key } });
+  }
+
   async getRecords(householdId: string, since: number): Promise<RecordsPage> {
     return this.db.$transaction(async (tx) => readPage(tx, householdId, since));
   }

@@ -311,7 +311,7 @@ describe('reminders job', () => {
   it('is a quiet no-op without VAPID keys', async () => {
     await subscribeBoth();
     const reply = await handleCronReminders('Bearer s3cret', { ...deps, push: null });
-    expect(reply.body).toEqual({ ok: true, data: { households: 0, sent: 0, pruned: 0, skipped: 0 } });
+    expect(reply.body).toEqual({ ok: true, data: { households: 0, sent: 0, pruned: 0, skipped: 0, failed: 0 } });
     expect(sent).toHaveLength(0);
   });
 
@@ -380,6 +380,22 @@ describe('reminders job', () => {
     const reply = await handleCronReminders('Bearer s3cret', deps);
     expect(reply.body).toMatchObject({ ok: true, data: { sent: 1, pruned: 1 } });
     expect((await deps.repo.listPushSubscriptions('h1')).map((s) => s.endpoint)).toEqual([ENDPOINT_B]);
+  });
+
+  it('retries a reminder whose send failed with a server error on the next run', async () => {
+    await subscribeBoth();
+    await handleSync(bearer(a), { records: records({ recurring: [rent] }) }, deps);
+    failWith[ENDPOINT_A] = 503;
+    const first = await handleCronReminders('Bearer s3cret', deps);
+    expect(first.body).toMatchObject({ ok: true, data: { sent: 1, failed: 1, skipped: 0 } });
+    // The phone with the working push service is not sent the same bill again.
+    delete failWith[ENDPOINT_A];
+    sent.length = 0;
+    const second = await handleCronReminders('Bearer s3cret', { ...deps, now: () => at(60) });
+    expect(second.body).toMatchObject({ ok: true, data: { sent: 1, failed: 0, skipped: 1 } });
+    expect(sent.map((x) => x.target.endpoint)).toEqual([ENDPOINT_A]);
+    // The phone that failed keeps its subscription.
+    expect((await deps.repo.listPushSubscriptions('h1')).map((x) => x.endpoint).sort()).toEqual([ENDPOINT_A, ENDPOINT_B].sort());
   });
 
   it('counts owed days from the oldest unpaid share after the last payment', () => {

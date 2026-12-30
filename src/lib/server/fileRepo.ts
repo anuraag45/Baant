@@ -425,6 +425,17 @@ export class FileRepo implements LedgerRepo {
     });
   }
 
+  releaseReminder(householdId: string, key: string): Promise<void> {
+    return this.run((db) => {
+      const id = `${householdId}|${key}`;
+      if (db.reminders?.[id] === undefined) {
+        return { result: undefined, dirty: false };
+      }
+      delete db.reminders[id];
+      return { result: undefined, dirty: true };
+    });
+  }
+
   getRecords(householdId: string, since: number): Promise<RecordsPage> {
     return this.run((db) => ({ result: pageOf(db.households[householdId], since), dirty: false }));
   }

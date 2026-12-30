@@ -447,6 +447,14 @@ export function describeRepoContract(make: () => Promise<RepoHarness>): void {
       expect(await repo.claimReminder('h1', 'bill:r1:2025-06-03:d1', later)).toBe(true);
     });
 
+    it('lets a released claim be taken again', async () => {
+      await setup();
+      expect(await repo.claimReminder('h1', 'owe:d1:w1', at(1))).toBe(true);
+      await repo.releaseReminder('h1', 'owe:d1:w1');
+      expect(await repo.claimReminder('h1', 'owe:d1:w1', at(2))).toBe(true);
+      await expect(repo.releaseReminder('h1', 'never-claimed')).resolves.toBeUndefined();
+    });
+
     it('claims exactly once under concurrent callers', async () => {
       await setup();
       const results = await Promise.all(Array.from({ length: 5 }, () => repo.claimReminder('h1', 'owe:d1:w1', at(1))));

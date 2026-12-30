@@ -141,6 +141,8 @@ export interface LedgerRepo {
    * the same key, so a reminder goes out once per window even if the job runs twice at once.
    */
   claimReminder(householdId: string, key: string, now: string): Promise<boolean>;
+  /** Undoes a claim after the send failed, so the next run tries that reminder again. */
+  releaseReminder(householdId: string, key: string): Promise<void>;
   /** Records changed after `since` (0 returns everything). */
   getRecords(householdId: string, since: number): Promise<RecordsPage>;
   /** Merges records with last-writer-wins and tombstones. Returns how many actually changed. */

@@ -295,15 +295,15 @@ export function istDay(nowIso: string): string {
   return new Date(Date.parse(nowIso) + 330 * 60_000).toISOString().slice(0, 10);
 }
 
-export type ReminderResult = { households: number; sent: number; pruned: number; skipped: number };
+export type ReminderResult = { households: number; sent: number; pruned: number; skipped: number; failed: number };
 
 /**
  * Bills due within 2 days and balances owed for 7 or more days. Each reminder is claimed in the
  * repo first, so it goes out once per window (a bill's due date, or a calendar week) per phone,
- * even if the job runs twice or overlaps.
+ * even if the job runs twice or overlaps. A claim is released when the send fails, so it is retried.
  */
 export async function runReminders(repo: LedgerRepo, transport: PushTransport, now: string): Promise<ReminderResult> {
-  const out: ReminderResult = { households: 0, sent: 0, pruned: 0, skipped: 0 };
+  const out: ReminderResult = { households: 0, sent: 0, pruned: 0, skipped: 0, failed: 0 };
   const today = istDay(now);
   const week = Math.floor(daysBetween('1970-01-01', today) / 7);
   for (const householdId of await repo.listPushHouseholds()) {
@@ -325,6 +325,11 @@ export async function runReminders(repo: LedgerRepo, transport: PushTransport, n
       const r = await deliver(repo, transport, [{ sub, payload }]);
       out.sent += r.sent;
       out.pruned += r.pruned;
+      out.failed += r.failed;
+      if (r.failed > 0) {
+        // A transient failure (5xx, timeout) must not use up the reminder: the next run retries it.
+        await repo.releaseReminder(householdId, key);
+      }
     };
 
     const bills = records.recurring
