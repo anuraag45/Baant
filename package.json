@@ -14,7 +14,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:local": "node scripts/pg-dev.mjs",
-    "test:pg": "node scripts/pg-dev.mjs --temp -- vitest run src/lib/server/prismaRepo.pg.test.ts"
+    "test:pg": "node scripts/pg-dev.mjs --temp -- vitest run src/lib/server/prismaRepo.pg.test.ts",
+    "smoke:pg": "bash scripts/pg-smoke.sh"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
