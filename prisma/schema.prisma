@@ -130,6 +130,8 @@ model Invite {
   expiresAt   String
   multiUse    Boolean   @default(true)
   usedCount   Int       @default(0)
+  /// Set for a "move to a new phone" invite: it can only be used to claim this member.
+  forMemberId String?
   createdAt   String
   household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
 }
@@ -140,7 +142,13 @@ model Device {
   householdId String
   memberId    String?
   tokenHash   String    @unique
+  /// Short human name such as "Android phone", shown in the devices list.
+  label       String?
   createdAt   String
+  /// Last time this device used its token (written at most once an hour).
+  lastSeenAt  String?
+  /// The token stops working after this time. Slides forward each time the device is used.
+  expiresAt   String?
   household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
 
   /// A member is claimed by one device. PostgreSQL allows many NULL memberId rows.

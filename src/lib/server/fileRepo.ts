@@ -5,12 +5,13 @@ import type { LedgerRecords } from '@/lib/ledger/model';
 import { pickNewer } from '@/lib/ledger/merge';
 import { sameRecord } from '@/lib/ledger/canonical';
 import { emptyRecords } from './schema';
-import { checkInvite, inviteExpiry } from './tokens';
+import { checkInvite, deviceExpiry, inviteExpiry } from './tokens';
 import type {
   CreateHouseholdInput,
   CreateHouseholdResult,
   CreateInviteInput,
   DeviceInfo,
+  DeviceListItem,
   LedgerRepo,
   PeekResult,
   RecordsPage,
@@ -36,10 +37,11 @@ type InviteRow = {
   expiresAt: string;
   multiUse: boolean;
   usedCount: number;
+  forMemberId?: string | null;
   createdAt: string;
 };
 
-type DeviceRow = DeviceInfo & { tokenHash: string; createdAt: string };
+type DeviceRow = DeviceInfo & { tokenHash: string; createdAt: string; label?: string | null };
 
 type Db = {
   version: 1;
@@ -131,7 +133,10 @@ export class FileRepo implements LedgerRepo {
         householdId: input.householdId,
         memberId: input.memberId,
         tokenHash: input.deviceTokenHash,
+        label: input.deviceLabel ?? null,
         createdAt: input.now,
+        lastSeenAt: input.now,
+        expiresAt: deviceExpiry(input.now),
       });
       db.invites.push({
         householdId: input.householdId,
@@ -153,6 +158,7 @@ export class FileRepo implements LedgerRepo {
         expiresAt: inviteExpiry(input.now),
         multiUse: input.multiUse,
         usedCount: 0,
+        forMemberId: input.forMemberId ?? null,
         createdAt: input.now,
       });
       return { result: undefined, dirty: true };
@@ -179,6 +185,7 @@ export class FileRepo implements LedgerRepo {
             name: m.name,
             taken: db.devices.some((d) => d.householdId === house.id && d.memberId === m.id),
           })),
+          ...(invite.forMemberId ? { moveMemberId: invite.forMemberId } : {}),
         },
         dirty: false,
       };
@@ -197,13 +204,18 @@ export class FileRepo implements LedgerRepo {
         return { result: check, dirty: false };
       }
 
+      const moving = invite.forMemberId ?? null;
+      if (moving && !('memberId' in input.claim && input.claim.memberId === moving)) {
+        return { result: { ok: false, reason: 'invalid' }, dirty: false };
+      }
+
       let memberId: string;
       if ('memberId' in input.claim) {
         memberId = input.claim.memberId;
         if (!liveMembers(house).some((m) => m.id === memberId)) {
           return { result: { ok: false, reason: 'unknown_member' }, dirty: false };
         }
-        if (db.devices.some((d) => d.householdId === house.id && d.memberId === memberId)) {
+        if (!moving && db.devices.some((d) => d.householdId === house.id && d.memberId === memberId)) {
           return { result: { ok: false, reason: 'member_taken' }, dirty: false };
         }
       } else {
@@ -220,12 +232,19 @@ export class FileRepo implements LedgerRepo {
       }
 
       invite.usedCount += 1;
+      if (moving) {
+        // The old phone stops syncing the moment the new one joins.
+        db.devices = db.devices.filter((d) => !(d.householdId === house.id && d.memberId === memberId));
+      }
       db.devices.push({
         id: randomUUID(),
         householdId: house.id,
         memberId,
         tokenHash: input.deviceTokenHash,
+        label: input.deviceLabel ?? null,
         createdAt: input.now,
+        lastSeenAt: input.now,
+        expiresAt: deviceExpiry(input.now),
       });
       return { result: { ok: true, householdId: house.id, memberId }, dirty: true };
     });
@@ -235,9 +254,65 @@ export class FileRepo implements LedgerRepo {
     return this.run((db) => {
       const device = db.devices.find((d) => d.tokenHash === tokenHash);
       return {
-        result: device ? { id: device.id, householdId: device.householdId, memberId: device.memberId } : null,
+        result: device
+          ? {
+              id: device.id,
+              householdId: device.householdId,
+              memberId: device.memberId,
+              expiresAt: device.expiresAt ?? null,
+              lastSeenAt: device.lastSeenAt ?? null,
+            }
+          : null,
         dirty: false,
       };
+    });
+  }
+
+  listDevices(householdId: string): Promise<DeviceListItem[]> {
+    return this.run((db) => ({
+      result: db.devices
+        .filter((d) => d.householdId === householdId)
+        .map((d) => ({
+          id: d.id,
+          memberId: d.memberId,
+          label: d.label ?? null,
+          createdAt: d.createdAt,
+          lastSeenAt: d.lastSeenAt ?? null,
+        }))
+        .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1)),
+      dirty: false,
+    }));
+  }
+
+  touchDevice(deviceId: string, now: string): Promise<void> {
+    return this.run((db) => {
+      const device = db.devices.find((d) => d.id === deviceId);
+      if (!device) {
+        return { result: undefined, dirty: false };
+      }
+      device.lastSeenAt = now;
+      device.expiresAt = deviceExpiry(now);
+      return { result: undefined, dirty: true };
+    });
+  }
+
+  revokeRemovedMembersDevices(householdId: string): Promise<number> {
+    return this.run((db) => {
+      const house = db.households[householdId];
+      if (!house) {
+        return { result: 0, dirty: false };
+      }
+      const removed = new Set(
+        Object.values(house.tables.members)
+          .filter((slot) => slot.record.deletedAt !== undefined)
+          .map((slot) => slot.record.id),
+      );
+      const before = db.devices.length;
+      db.devices = db.devices.filter(
+        (d) => !(d.householdId === householdId && d.memberId !== null && removed.has(d.memberId)),
+      );
+      const count = before - db.devices.length;
+      return { result: count, dirty: count > 0 };
     });
   }
 
@@ -286,6 +361,7 @@ export class FileRepo implements LedgerRepo {
 function liveMembers(house: HouseholdData) {
   return Object.values(house.tables.members)
     .map((slot) => slot.record)
+    .filter((m) => m.deletedAt === undefined)
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1));
 }
 

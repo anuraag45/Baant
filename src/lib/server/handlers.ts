@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import type { LedgerRecords } from '@/lib/ledger/model';
 import type { Limiter } from './limiter';
-import { SharingUnavailableError, type DeviceInfo, type LedgerRepo } from './repo';
+import { SharingUnavailableError, type DeviceInfo, type DeviceListItem, type LedgerRepo } from './repo';
 import { MAX_BODY_BYTES, belongsTo, idSchema, recordsSchema } from './schema';
 import { referencesKnownMembers, timestampsInRange } from './validate';
-import { hashToken, inviteExpiry, looksLikeToken, newToken } from './tokens';
+import { DEVICE_TOUCH_MS, hashToken, inviteExpiry, looksLikeToken, newToken } from './tokens';
 
 /** Framework-free handlers for the sharing API. Routes only adapt Request and Response around these. */
 
@@ -12,6 +12,8 @@ export type Failure =
   | 'bad_input'
   | 'too_large'
   | 'unauthorized'
+  | 'device_expired'
+  | 'not_found'
   | 'exists'
   | 'invalid_invite'
   | 'expired'
@@ -41,6 +43,8 @@ const STATUS: Record<Failure, number> = {
   bad_input: 400,
   too_large: 413,
   unauthorized: 401,
+  device_expired: 401,
+  not_found: 404,
   exists: 409,
   invalid_invite: 404,
   expired: 410,
@@ -95,6 +99,7 @@ const createBody = z.object({
   householdId: idSchema,
   name: z.string().trim().min(1).max(80),
   memberId: idSchema.optional(),
+  deviceLabel: z.string().trim().max(40).optional(),
 });
 
 export type CreateData = {
@@ -126,6 +131,7 @@ export function handleCreateHousehold(body: unknown, deps: Deps): Promise<Reply<
       name: parsed.data.name,
       deviceTokenHash: hashToken(deviceToken),
       memberId: parsed.data.memberId ?? null,
+      ...(parsed.data.deviceLabel ? { deviceLabel: parsed.data.deviceLabel } : {}),
       inviteTokenHash: hashToken(inviteToken),
       now,
     });
@@ -152,15 +158,37 @@ export async function authenticate(header: string | null, repo: LedgerRepo): Pro
   return repo.findDevice(hashToken(token));
 }
 
+type Authorized = { ok: true; device: DeviceInfo } | { ok: false; reason: 'unauthorized' | 'device_expired' };
+
+/**
+ * Finds the calling device and checks it has not expired. A device that is used keeps its token
+ * alive: the expiry slides forward, written at most once an hour.
+ */
+export async function authorize(header: string | null, deps: Deps): Promise<Authorized> {
+  const device = await authenticate(header, deps.repo);
+  if (!device) {
+    return { ok: false, reason: 'unauthorized' };
+  }
+  const now = nowIso(deps);
+  if (device.expiresAt !== null && device.expiresAt <= now) {
+    return { ok: false, reason: 'device_expired' };
+  }
+  if (device.lastSeenAt === null || Date.parse(now) - Date.parse(device.lastSeenAt) >= DEVICE_TOUCH_MS) {
+    await deps.repo.touchDevice(device.id, now);
+  }
+  return { ok: true, device };
+}
+
 // ---------- leave ----------
 
 /** Revokes the calling device's token. The member stays in the ledger and can be claimed again with a new invite. */
 export function handleLeave(authHeader: string | null, deps: Deps): Promise<Reply<{ left: true }>> {
   return guarded(async () => {
-    const device = await authenticate(authHeader, deps.repo);
-    if (!device) {
-      return fail('unauthorized');
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
     }
+    const device = auth.device;
     await deps.repo.removeDevice(device.id);
     return ok({ left: true });
   });
@@ -168,16 +196,17 @@ export function handleLeave(authHeader: string | null, deps: Deps): Promise<Repl
 
 // ---------- new invite ----------
 
-const inviteBody = z.object({ multiUse: z.boolean().optional() });
+const inviteBody = z.object({ multiUse: z.boolean().optional(), moveMemberId: idSchema.optional() });
 
 export type InviteData = { inviteToken: string; inviteUrl: string; expiresAt: string };
 
 export function handleCreateInvite(authHeader: string | null, body: unknown, deps: Deps): Promise<Reply<InviteData>> {
   return guarded(async () => {
-    const device = await authenticate(authHeader, deps.repo);
-    if (!device) {
-      return fail('unauthorized');
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
     }
+    const device = auth.device;
     if (deviceLimited(deps, device)) {
       return fail('rate_limited');
     }
@@ -186,11 +215,20 @@ export function handleCreateInvite(authHeader: string | null, body: unknown, dep
       return fail('bad_input');
     }
     const now = nowIso(deps);
+    const move = parsed.data.moveMemberId;
+    if (move !== undefined) {
+      const { records } = await deps.repo.getRecords(device.householdId, 0);
+      if (!records.members.some((m) => m.id === move && m.deletedAt === undefined)) {
+        return fail('unknown_member');
+      }
+    }
     const inviteToken = newToken('invite');
     await deps.repo.createInvite({
       householdId: device.householdId,
       tokenHash: hashToken(inviteToken),
-      multiUse: parsed.data.multiUse ?? true,
+      // A move invite is for one phone, once.
+      multiUse: move !== undefined ? false : (parsed.data.multiUse ?? true),
+      ...(move !== undefined ? { forMemberId: move } : {}),
       now,
     });
     return ok({ inviteToken, inviteUrl: inviteUrlFor(deps, inviteToken), expiresAt: inviteExpiry(now) });
@@ -201,7 +239,12 @@ export function handleCreateInvite(authHeader: string | null, body: unknown, dep
 
 const peekBody = z.object({ token: z.string().max(100) });
 
-export type PeekData = { householdName: string; members: { id: string; name: string; taken: boolean }[] };
+export type PeekData = {
+  householdName: string;
+  members: { id: string; name: string; taken: boolean }[];
+  /** Set when this link moves one person to a new phone. */
+  moveMemberId?: string;
+};
 
 export function handlePeekInvite(body: unknown, deps: Deps): Promise<Reply<PeekData>> {
   return guarded(async () => {
@@ -216,7 +259,11 @@ export function handlePeekInvite(body: unknown, deps: Deps): Promise<Reply<PeekD
     if (!peek.ok) {
       return fail(peek.reason === 'invalid' ? 'invalid_invite' : peek.reason);
     }
-    return ok({ householdName: peek.householdName, members: peek.members });
+    return ok({
+      householdName: peek.householdName,
+      members: peek.members,
+      ...(peek.moveMemberId ? { moveMemberId: peek.moveMemberId } : {}),
+    });
   });
 }
 
@@ -224,6 +271,7 @@ const redeemBody = z.object({
   token: z.string().max(100),
   memberId: idSchema.optional(),
   newMemberName: name.optional(),
+  deviceLabel: z.string().trim().max(40).optional(),
 });
 
 export type RedeemData = {
@@ -254,6 +302,7 @@ export function handleRedeem(body: unknown, deps: Deps): Promise<Reply<RedeemDat
           ? { memberId: parsed.data.memberId }
           : { newMemberName: parsed.data.newMemberName! },
       deviceTokenHash: hashToken(deviceToken),
+      ...(parsed.data.deviceLabel ? { deviceLabel: parsed.data.deviceLabel } : {}),
       now: nowIso(deps),
     });
     if (!result.ok) {
@@ -282,10 +331,11 @@ export type SyncData = { records: LedgerRecords; cursor: number };
 /** Push (optional) and pull in one round trip. A GET is a pull with no records. */
 export function handleSync(authHeader: string | null, body: unknown, deps: Deps): Promise<Reply<SyncData>> {
   return guarded(async () => {
-    const device = await authenticate(authHeader, deps.repo);
-    if (!device) {
-      return fail('unauthorized');
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
     }
+    const device = auth.device;
     if (deviceLimited(deps, device)) {
       return fail('rate_limited');
     }
@@ -314,9 +364,58 @@ export function handleSync(authHeader: string | null, body: unknown, deps: Deps)
         return fail('bad_reference');
       }
       await deps.repo.upsertRecords(device.householdId, pushed, now);
+      if (pushed.members.some((m) => m.deletedAt !== undefined)) {
+        // A removed person's phones stop working. Only members whose current record is removed count.
+        await deps.repo.revokeRemovedMembersDevices(device.householdId);
+      }
     }
     const page = await deps.repo.getRecords(device.householdId, parsed.data.since);
     return ok({ records: page.records, cursor: page.cursor });
+  });
+}
+
+// ---------- devices ----------
+
+export type DeviceView = DeviceListItem & { isYou: boolean };
+
+/** Every phone in the household, so a person can see who is signed in and sign one out. */
+export function handleListDevices(authHeader: string | null, deps: Deps): Promise<Reply<{ devices: DeviceView[] }>> {
+  return guarded(async () => {
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
+    }
+    if (deviceLimited(deps, auth.device)) {
+      return fail('rate_limited');
+    }
+    const devices = await deps.repo.listDevices(auth.device.householdId);
+    return ok({ devices: devices.map((d) => ({ ...d, isYou: d.id === auth.device.id })) });
+  });
+}
+
+const removeDeviceBody = z.object({ deviceId: z.string().min(1).max(100) });
+
+/** Signs out one other phone in the same household. That phone's member and records are untouched. */
+export function handleRemoveDevice(authHeader: string | null, body: unknown, deps: Deps): Promise<Reply<{ removed: true }>> {
+  return guarded(async () => {
+    const auth = await authorize(authHeader, deps);
+    if (!auth.ok) {
+      return fail(auth.reason);
+    }
+    if (deviceLimited(deps, auth.device)) {
+      return fail('rate_limited');
+    }
+    const parsed = removeDeviceBody.safeParse(body ?? {});
+    // Signing out this phone is what "stop sharing" is for.
+    if (!parsed.success || parsed.data.deviceId === auth.device.id) {
+      return fail('bad_input');
+    }
+    const devices = await deps.repo.listDevices(auth.device.householdId);
+    if (!devices.some((d) => d.id === parsed.data.deviceId)) {
+      return fail('not_found');
+    }
+    await deps.repo.removeDevice(parsed.data.deviceId);
+    return ok({ removed: true });
   });
 }
 

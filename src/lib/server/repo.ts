@@ -6,6 +6,18 @@ export type DeviceInfo = {
   id: string;
   householdId: string;
   memberId: string | null;
+  /** The token stops working after this time. Null for devices that predate expiry. */
+  expiresAt: string | null;
+  lastSeenAt: string | null;
+};
+
+/** One phone in the devices list. Never includes the token or its hash. */
+export type DeviceListItem = {
+  id: string;
+  memberId: string | null;
+  label: string | null;
+  createdAt: string;
+  lastSeenAt: string | null;
 };
 
 export type CreateHouseholdInput = {
@@ -13,6 +25,7 @@ export type CreateHouseholdInput = {
   name: string;
   /** SHA-256 of the creator's device token. */
   deviceTokenHash: string;
+  deviceLabel?: string;
   /** The creator's member id inside the household, if known. */
   memberId: string | null;
   inviteTokenHash: string;
@@ -25,6 +38,8 @@ export type CreateInviteInput = {
   householdId: string;
   tokenHash: string;
   multiUse: boolean;
+  /** Makes a single-use "move to a new phone" invite that can only claim this member. */
+  forMemberId?: string;
   now: string;
 };
 
@@ -34,6 +49,7 @@ export type RedeemInput = {
   inviteTokenHash: string;
   claim: Claim;
   deviceTokenHash: string;
+  deviceLabel?: string;
   now: string;
 };
 
@@ -48,6 +64,8 @@ export type PeekResult =
       ok: true;
       householdName: string;
       members: { id: string; name: string; taken: boolean }[];
+      /** Set when this invite moves one member to a new phone. */
+      moveMemberId?: string;
     }
   | { ok: false; reason: InviteFailure };
 
@@ -68,6 +86,12 @@ export interface LedgerRepo {
   findDevice(tokenHash: string): Promise<DeviceInfo | null>;
   /** Deletes a device so its token stops working. Frees its member to be claimed again. */
   removeDevice(deviceId: string): Promise<void>;
+  /** Phones in a household, oldest first. */
+  listDevices(householdId: string): Promise<DeviceListItem[]>;
+  /** Records that a device was just used and slides its expiry forward. */
+  touchDevice(deviceId: string, now: string): Promise<void>;
+  /** Deletes the devices of every member whose record is a tombstone. Returns how many were revoked. */
+  revokeRemovedMembersDevices(householdId: string): Promise<number>;
   /** Records changed after `since` (0 returns everything). */
   getRecords(householdId: string, since: number): Promise<RecordsPage>;
   /** Merges records with last-writer-wins and tombstones. Returns how many actually changed. */

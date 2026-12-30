@@ -38,6 +38,8 @@ export type Member = {
   phone?: string;
   createdAt: string;
   updatedAt: string;
+  /** Set when the person was removed from the household. Their history stays. */
+  deletedAt?: string;
 };
 
 export type ExpenseSource = 'manual' | 'ai' | 'import' | 'recurring';

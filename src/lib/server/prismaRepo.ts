@@ -16,12 +16,13 @@ import {
 } from './prismaMap';
 import { sameRecord } from '@/lib/ledger/canonical';
 import { emptyRecords } from './schema';
-import { checkInvite, inviteExpiry } from './tokens';
+import { checkInvite, deviceExpiry, inviteExpiry } from './tokens';
 import type {
   CreateHouseholdInput,
   CreateHouseholdResult,
   CreateInviteInput,
   DeviceInfo,
+  DeviceListItem,
   LedgerRepo,
   PeekResult,
   RecordsPage,
@@ -50,7 +51,10 @@ export class PrismaRepo implements LedgerRepo {
           householdId: input.householdId,
           memberId: input.memberId,
           tokenHash: input.deviceTokenHash,
+          label: input.deviceLabel ?? null,
           createdAt: input.now,
+          lastSeenAt: input.now,
+          expiresAt: deviceExpiry(input.now),
         },
       });
       await tx.invite.create({
@@ -75,6 +79,7 @@ export class PrismaRepo implements LedgerRepo {
         tokenHash: input.tokenHash,
         expiresAt: inviteExpiry(input.now),
         multiUse: input.multiUse,
+        forMemberId: input.forMemberId ?? null,
         createdAt: input.now,
       },
     });
@@ -97,7 +102,9 @@ export class PrismaRepo implements LedgerRepo {
     return {
       ok: true,
       householdName: household.name,
-      members: [...household.members]
+      ...(invite.forMemberId ? { moveMemberId: invite.forMemberId } : {}),
+      members: household.members
+        .filter((m) => m.deletedAt === null)
         .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1))
         .map((m) => ({ id: m.id, name: m.name, taken: taken.has(m.id) })),
     };
@@ -126,14 +133,23 @@ export class PrismaRepo implements LedgerRepo {
         return check;
       }
       const householdId = invite.householdId;
+      const moving = invite.forMemberId;
+      if (moving && !('memberId' in input.claim && input.claim.memberId === moving)) {
+        return { ok: false, reason: 'invalid' } as const;
+      }
 
       let memberId = crypto.randomUUID();
       if ('memberId' in input.claim) {
         memberId = input.claim.memberId;
-        if (!(await tx.member.findFirst({ where: { id: memberId, householdId }, select: { id: true } }))) {
+        if (
+          !(await tx.member.findFirst({
+            where: { id: memberId, householdId, deletedAt: null },
+            select: { id: true },
+          }))
+        ) {
           return { ok: false, reason: 'unknown_member' } as const;
         }
-        if (await tx.device.findFirst({ where: { householdId, memberId }, select: { id: true } })) {
+        if (!moving && (await tx.device.findFirst({ where: { householdId, memberId }, select: { id: true } }))) {
           return { ok: false, reason: 'member_taken' } as const;
         }
       }
@@ -172,13 +188,20 @@ export class PrismaRepo implements LedgerRepo {
         });
       }
 
+      if (moving) {
+        // The old phone stops syncing the moment the new one joins.
+        await tx.device.deleteMany({ where: { householdId, memberId } });
+      }
       await tx.device.create({
         data: {
           id: crypto.randomUUID(),
           householdId,
           memberId,
           tokenHash: input.deviceTokenHash,
+          label: input.deviceLabel ?? null,
           createdAt: input.now,
+          lastSeenAt: input.now,
+          expiresAt: deviceExpiry(input.now),
         },
       });
       return { ok: true, householdId, memberId } as const;
@@ -195,7 +218,46 @@ export class PrismaRepo implements LedgerRepo {
 
   async findDevice(tokenHash: string): Promise<DeviceInfo | null> {
     const device = await this.db.device.findUnique({ where: { tokenHash } });
-    return device ? { id: device.id, householdId: device.householdId, memberId: device.memberId } : null;
+    return device
+      ? {
+          id: device.id,
+          householdId: device.householdId,
+          memberId: device.memberId,
+          expiresAt: device.expiresAt,
+          lastSeenAt: device.lastSeenAt,
+        }
+      : null;
+  }
+
+  async listDevices(householdId: string): Promise<DeviceListItem[]> {
+    const rows = await this.db.device.findMany({ where: { householdId } });
+    return rows
+      .map((d) => ({
+        id: d.id,
+        memberId: d.memberId,
+        label: d.label,
+        createdAt: d.createdAt,
+        lastSeenAt: d.lastSeenAt,
+      }))
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1));
+  }
+
+  async touchDevice(deviceId: string, now: string): Promise<void> {
+    await this.db.device.updateMany({ where: { id: deviceId }, data: { lastSeenAt: now, expiresAt: deviceExpiry(now) } });
+  }
+
+  async revokeRemovedMembersDevices(householdId: string): Promise<number> {
+    const removed = await this.db.member.findMany({
+      where: { householdId, deletedAt: { not: null } },
+      select: { id: true },
+    });
+    if (removed.length === 0) {
+      return 0;
+    }
+    const result = await this.db.device.deleteMany({
+      where: { householdId, memberId: { in: removed.map((m) => m.id) } },
+    });
+    return result.count;
   }
 
   async getRecords(householdId: string, since: number): Promise<RecordsPage> {

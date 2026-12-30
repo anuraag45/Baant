@@ -6,8 +6,11 @@ import { FileRepo } from './fileRepo';
 import {
   handleCreateHousehold,
   handleCreateInvite,
+  handleLeave,
+  handleListDevices,
   handlePeekInvite,
   handleRedeem,
+  handleRemoveDevice,
   handleSync,
   type Deps,
 } from './handlers';
@@ -139,5 +142,162 @@ describe('invite flow', () => {
     const token = invite.body.data.inviteToken;
     expect((await handleRedeem({ token, newMemberName: 'Sam' }, deps)).status).toBe(200);
     expect((await handleRedeem({ token, newMemberName: 'Tia' }, deps)).body).toEqual({ ok: false, reason: 'used' });
+  });
+});
+
+const DAY = 24 * 60;
+
+async function twoPhones() {
+  const a = await created();
+  await handleSync(
+    bearer(a.deviceToken),
+    { records: records({ households: [house()], members: [member('m1', 'Aman'), member('m2', 'Riya')] }) },
+    deps,
+  );
+  const redeemed = await handleRedeem({ token: a.inviteToken, memberId: 'm2' }, deps);
+  if (!redeemed.body.ok) throw new Error('redeem failed');
+  return { aman: a.deviceToken, riya: redeemed.body.data.deviceToken, invite: a.inviteToken };
+}
+
+describe('device expiry', () => {
+  it('answers 401 device_expired after 90 days of silence, and a revoked token 401 unauthorized', async () => {
+    const a = await created();
+    clock = 89 * DAY;
+    expect((await handleSync(bearer(a.deviceToken), {}, deps)).status).toBe(200);
+    clock = (89 + 91) * DAY;
+    expect((await handleSync(bearer(a.deviceToken), {}, deps)).body).toEqual({ ok: false, reason: 'device_expired' });
+    expect((await handleSync(bearer(a.deviceToken), {}, deps)).status).toBe(401);
+    expect((await handleCreateInvite(bearer(a.deviceToken), {}, deps)).body).toEqual({ ok: false, reason: 'device_expired' });
+    expect((await handleListDevices(bearer(a.deviceToken), deps)).body).toEqual({ ok: false, reason: 'device_expired' });
+  });
+
+  it('slides the expiry forward each time a phone is used', async () => {
+    const a = await created();
+    for (let day = 60; day <= 300; day += 60) {
+      clock = day * DAY;
+      expect((await handleSync(bearer(a.deviceToken), {}, deps)).status).toBe(200);
+    }
+  });
+
+  it('gives a left phone a plain 401', async () => {
+    const a = await created();
+    await handleLeave(bearer(a.deviceToken), deps);
+    expect((await handleSync(bearer(a.deviceToken), {}, deps)).body).toEqual({ ok: false, reason: 'unauthorized' });
+  });
+});
+
+describe('devices list and remove', () => {
+  it('lists phones with who is who and no tokens', async () => {
+    const { aman, riya } = await twoPhones();
+    const reply = await handleListDevices(bearer(aman), deps);
+    if (!reply.body.ok) throw new Error('list failed');
+    expect(reply.body.data.devices.map((d) => [d.memberId, d.isYou])).toEqual([
+      ['m1', true],
+      ['m2', false],
+    ]);
+    expect(JSON.stringify(reply.body)).not.toContain(riya);
+    expect((await handleListDevices(null, deps)).status).toBe(401);
+  });
+
+  it('signs out one other phone and nothing else', async () => {
+    const { aman, riya } = await twoPhones();
+    const list = await handleListDevices(bearer(aman), deps);
+    if (!list.body.ok) throw new Error('list failed');
+    const target = list.body.data.devices.find((d) => d.memberId === 'm2')!;
+    const removed = await handleRemoveDevice(bearer(aman), { deviceId: target.id }, deps);
+    expect(removed.body).toEqual({ ok: true, data: { removed: true } });
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(401);
+    expect((await handleSync(bearer(aman), {}, deps)).status).toBe(200);
+    // Riya's person and records stay, so a new invite can claim her again.
+    const peek = await handlePeekInvite({ token: (await twoPhonesInvite(aman)) }, deps);
+    expect(peek.body).toMatchObject({ ok: true, data: { members: [{ id: 'm1', taken: true }, { id: 'm2', taken: false }] } });
+  });
+
+  it('refuses unknown devices, your own phone, other households and bad input', async () => {
+    const { aman } = await twoPhones();
+    const other = await handleCreateHousehold({ householdId: 'h2', name: 'Other', memberId: 'x1' }, deps);
+    if (!other.body.ok) throw new Error('create failed');
+    const theirs = await handleListDevices(bearer(other.body.data.deviceToken), deps);
+    if (!theirs.body.ok) throw new Error('list failed');
+    const theirId = theirs.body.data.devices[0]!.id;
+    expect((await handleRemoveDevice(bearer(aman), { deviceId: theirId }, deps)).body).toEqual({ ok: false, reason: 'not_found' });
+    expect((await handleRemoveDevice(bearer(aman), { deviceId: 'nope' }, deps)).status).toBe(404);
+    const mine = await handleListDevices(bearer(aman), deps);
+    if (!mine.body.ok) throw new Error('list failed');
+    const myId = mine.body.data.devices.find((d) => d.isYou)!.id;
+    expect((await handleRemoveDevice(bearer(aman), { deviceId: myId }, deps)).status).toBe(400);
+    expect((await handleRemoveDevice(bearer(aman), {}, deps)).status).toBe(400);
+    expect((await handleRemoveDevice(null, { deviceId: theirId }, deps)).status).toBe(401);
+    // The other household's phone is still signed in.
+    expect((await handleSync(bearer(other.body.data.deviceToken), {}, deps)).status).toBe(200);
+  });
+});
+
+async function twoPhonesInvite(token: string): Promise<string> {
+  const invite = await handleCreateInvite(bearer(token), {}, deps);
+  if (!invite.body.ok) throw new Error('no invite');
+  return invite.body.data.inviteToken;
+}
+
+describe('removing a member', () => {
+  it('signs the removed member out once the removal reaches the server', async () => {
+    const { aman, riya } = await twoPhones();
+    const gone = { ...member('m2', 'Riya'), updatedAt: at(5), deletedAt: at(5) };
+    clock = 6;
+    expect((await handleSync(bearer(aman), { records: records({ members: [gone] }) }, deps)).status).toBe(200);
+    expect((await handleSync(bearer(riya), {}, deps)).body).toEqual({ ok: false, reason: 'unauthorized' });
+    expect((await handleSync(bearer(aman), {}, deps)).status).toBe(200);
+  });
+
+  it('keeps the phone of a member whose removal lost to a newer restore', async () => {
+    const { aman, riya } = await twoPhones();
+    clock = 10;
+    const back = { ...member('m2', 'Riya'), updatedAt: at(9) };
+    await handleSync(bearer(aman), { records: records({ members: [back] }) }, deps);
+    const gone = { ...member('m2', 'Riya'), updatedAt: at(5), deletedAt: at(5) };
+    await handleSync(bearer(aman), { records: records({ members: [gone] }) }, deps);
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(200);
+  });
+
+  it('keeps removed members out of invites', async () => {
+    const { aman, invite } = await twoPhones();
+    const gone = { ...member('m2', 'Riya'), updatedAt: at(5), deletedAt: at(5) };
+    clock = 6;
+    await handleSync(bearer(aman), { records: records({ members: [gone] }) }, deps);
+    const peek = await handlePeekInvite({ token: invite }, deps);
+    expect(peek.body).toMatchObject({ ok: true, data: { members: [{ id: 'm1' }] } });
+    expect((await handleRedeem({ token: invite, memberId: 'm2' }, deps)).body).toEqual({ ok: false, reason: 'unknown_member' });
+  });
+});
+
+describe('moving to a new phone', () => {
+  it('makes a one-time invite that signs the old phone out when it is used', async () => {
+    const { aman, riya } = await twoPhones();
+    const made = await handleCreateInvite(bearer(aman), { moveMemberId: 'm2' }, deps);
+    if (!made.body.ok) throw new Error('no invite');
+    const peek = await handlePeekInvite({ token: made.body.data.inviteToken }, deps);
+    expect(peek.body).toMatchObject({ ok: true, data: { moveMemberId: 'm2' } });
+    // Nothing changes until the new phone redeems.
+    expect((await handleSync(bearer(riya), {}, deps)).status).toBe(200);
+    const redeemed = await handleRedeem({ token: made.body.data.inviteToken, memberId: 'm2' }, deps);
+    if (!redeemed.body.ok) throw new Error('redeem failed');
+    expect(redeemed.body.data.memberId).toBe('m2');
+    expect((await handleSync(bearer(riya), {}, deps)).body).toEqual({ ok: false, reason: 'unauthorized' });
+    expect((await handleSync(bearer(redeemed.body.data.deviceToken), {}, deps)).status).toBe(200);
+    expect((await handleRedeem({ token: made.body.data.inviteToken, memberId: 'm2' }, deps)).body).toEqual({ ok: false, reason: 'used' });
+  });
+
+  it('refuses a move invite for someone who is not in the household', async () => {
+    const { aman } = await twoPhones();
+    expect((await handleCreateInvite(bearer(aman), { moveMemberId: 'ghost' }, deps)).body).toEqual({ ok: false, reason: 'unknown_member' });
+  });
+
+  it('cannot be used to join as a new person or as someone else', async () => {
+    const { aman } = await twoPhones();
+    const made = await handleCreateInvite(bearer(aman), { moveMemberId: 'm2' }, deps);
+    if (!made.body.ok) throw new Error('no invite');
+    const token = made.body.data.inviteToken;
+    expect((await handleRedeem({ token, newMemberName: 'Sam' }, deps)).body).toEqual({ ok: false, reason: 'invalid_invite' });
+    expect((await handleRedeem({ token, memberId: 'm1' }, deps)).body).toEqual({ ok: false, reason: 'invalid_invite' });
   });
 });

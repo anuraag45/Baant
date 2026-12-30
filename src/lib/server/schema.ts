@@ -23,7 +23,7 @@ const base = {
 
 const share = z.object({ memberId: id, paise: paiseOrZero });
 
-// Households and members are never deleted, so they carry no deletedAt.
+// Households are never deleted, so they carry no deletedAt.
 const { deletedAt: _unused, ...baseKept } = base;
 void _unused;
 
@@ -34,8 +34,9 @@ const household = z.object({
   kind: z.enum(['group', 'iou']).optional(),
 });
 
+// Members can be soft-removed, so they keep deletedAt. Households never are.
 const member = z.object({
-  ...baseKept,
+  ...base,
   householdId: id,
   name: text(60),
   upiId: text(80).optional(),

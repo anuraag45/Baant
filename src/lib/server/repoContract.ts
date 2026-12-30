@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hashToken, newToken } from './tokens';
+import { DEVICE_TTL_MS, hashToken, newToken } from './tokens';
 import { T0, at, expense, house, member, records } from './testkit';
 import type { LedgerRepo } from './repo';
 
@@ -204,6 +204,123 @@ export function describeRepoContract(make: () => Promise<RepoHarness>): void {
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     const { records: all } = await repo.getRecords('h1', 0);
     expect(all.members).toHaveLength(3);
+  });
+
+  describe('devices', () => {
+    async function join(invite: string, memberId: string, now = at(1)) {
+      const token = newToken('device');
+      const result = await repo.redeemInvite({
+        inviteTokenHash: hashToken(invite),
+        claim: { memberId },
+        deviceTokenHash: hashToken(token),
+        deviceLabel: 'Android phone',
+        now,
+      });
+      expect(result.ok).toBe(true);
+      return token;
+    }
+
+    it('gives a new device a 90 day expiry that slides when it is used', async () => {
+      const { device } = await setup();
+      const first = await repo.findDevice(hashToken(device));
+      expect(first?.expiresAt).toBe(new Date(Date.parse(T0) + DEVICE_TTL_MS).toISOString());
+      await repo.touchDevice(first!.id, at(60 * 24 * 30));
+      const later = await repo.findDevice(hashToken(device));
+      expect(later?.lastSeenAt).toBe(at(60 * 24 * 30));
+      expect(later?.expiresAt).toBe(new Date(Date.parse(at(60 * 24 * 30)) + DEVICE_TTL_MS).toISOString());
+    });
+
+    it('lists phones without tokens and removes only the one asked for', async () => {
+      const { invite, device } = await setup();
+      const riya = await join(invite, 'm2');
+      const list = await repo.listDevices('h1');
+      expect(list.map((d) => d.memberId)).toEqual(['m1', 'm2']);
+      expect(list[1]).toMatchObject({ label: 'Android phone', createdAt: at(1) });
+      expect(JSON.stringify(list)).not.toContain(hashToken(riya));
+      await repo.removeDevice(list[1]!.id);
+      expect(await repo.findDevice(hashToken(riya))).toBeNull();
+      expect(await repo.findDevice(hashToken(device))).not.toBeNull();
+      expect(await repo.listDevices('other')).toEqual([]);
+    });
+
+    it('revokes the phones of removed members only', async () => {
+      const { invite, device } = await setup();
+      const riya = await join(invite, 'm2');
+      expect(await repo.revokeRemovedMembersDevices('h1')).toBe(0);
+      await repo.upsertRecords(
+        'h1',
+        records({ members: [{ ...member('m2', 'Riya'), updatedAt: at(5), deletedAt: at(5) }] }),
+        at(5),
+      );
+      expect(await repo.revokeRemovedMembersDevices('h1')).toBe(1);
+      expect(await repo.findDevice(hashToken(riya))).toBeNull();
+      expect(await repo.findDevice(hashToken(device))).not.toBeNull();
+      const { records: all } = await repo.getRecords('h1', 0);
+      expect(all.members.find((m) => m.id === 'm2')?.deletedAt).toBe(at(5));
+    });
+
+    it('hides removed members from invites', async () => {
+      const { invite } = await setup();
+      await repo.upsertRecords(
+        'h1',
+        records({ members: [{ ...member('m2', 'Riya'), updatedAt: at(5), deletedAt: at(5) }] }),
+        at(5),
+      );
+      const peek = await repo.peekInvite(hashToken(invite), at(6));
+      expect(peek).toMatchObject({ ok: true, members: [{ id: 'm1' }] });
+      const claim = await repo.redeemInvite({
+        inviteTokenHash: hashToken(invite),
+        claim: { memberId: 'm2' },
+        deviceTokenHash: hashToken(newToken('device')),
+        now: at(6),
+      });
+      expect(claim).toEqual({ ok: false, reason: 'unknown_member' });
+    });
+  });
+
+  describe('moving a member to a new phone', () => {
+    async function moveInvite(memberId: string) {
+      const token = newToken('invite');
+      await repo.createInvite({ householdId: 'h1', tokenHash: hashToken(token), multiUse: false, forMemberId: memberId, now: at(2) });
+      return token;
+    }
+
+    it('claims a member that already has a phone and signs the old phone out', async () => {
+      const { device } = await setup();
+      const move = await moveInvite('m1');
+      const peek = await repo.peekInvite(hashToken(move), at(3));
+      expect(peek).toMatchObject({ ok: true, moveMemberId: 'm1' });
+      const fresh = newToken('device');
+      const result = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { memberId: 'm1' }, deviceTokenHash: hashToken(fresh), now: at(3) });
+      expect(result).toEqual({ ok: true, householdId: 'h1', memberId: 'm1' });
+      expect(await repo.findDevice(hashToken(device))).toBeNull();
+      expect(await repo.findDevice(hashToken(fresh))).toMatchObject({ memberId: 'm1' });
+      expect(await repo.listDevices('h1')).toHaveLength(1);
+    });
+
+    it('works once and only for its member', async () => {
+      const { device } = await setup();
+      const move = await moveInvite('m1');
+      const wrong = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { memberId: 'm2' }, deviceTokenHash: hashToken(newToken('device')), now: at(3) });
+      expect(wrong).toEqual({ ok: false, reason: 'invalid' });
+      const stranger = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { newMemberName: 'Sam' }, deviceTokenHash: hashToken(newToken('device')), now: at(3) });
+      expect(stranger).toEqual({ ok: false, reason: 'invalid' });
+      expect(await repo.findDevice(hashToken(device))).not.toBeNull();
+      const ok = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { memberId: 'm1' }, deviceTokenHash: hashToken(newToken('device')), now: at(3) });
+      expect(ok.ok).toBe(true);
+      const again = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { memberId: 'm1' }, deviceTokenHash: hashToken(newToken('device')), now: at(4) });
+      expect(again).toEqual({ ok: false, reason: 'used' });
+      expect((await repo.getRecords('h1', 0)).records.members).toHaveLength(2);
+    });
+
+    it('leaves the old phone alone when the move fails', async () => {
+      const { device } = await setup();
+      const move = await moveInvite('m1');
+      const late = at(8 * 24 * 60);
+      const expired = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { memberId: 'm1' }, deviceTokenHash: hashToken(newToken('device')), now: late });
+      expect(expired).toEqual({ ok: false, reason: 'expired' });
+      expect(await repo.findDevice(hashToken(device))).not.toBeNull();
+    });
   });
 
   it('answers a ping', async () => {

@@ -60,6 +60,7 @@ export type MemberRow = {
   phone: Nullable<string>;
   createdAt: string;
   updatedAt: string;
+  deletedAt: Nullable<string>;
 };
 
 export function memberToRow(r: Member, rev: number) {
@@ -72,7 +73,7 @@ export function memberToRow(r: Member, rev: number) {
     rev,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
-    deletedAt: null as Nullable<string>,
+    deletedAt: r.deletedAt ?? null,
   };
 }
 
@@ -85,6 +86,7 @@ export function memberFromRow(row: MemberRow): Member {
     name: row.name,
     ...opt('upiId', row.upiId),
     ...opt('phone', row.phone),
+    ...opt('deletedAt', row.deletedAt),
   };
 }
 

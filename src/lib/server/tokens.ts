@@ -4,6 +4,12 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** A device token works for 90 days after it was last used. */
+export const DEVICE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** Re-stamp lastSeenAt (and slide the expiry) at most this often, to avoid a write on every poll. */
+export const DEVICE_TOUCH_MS = 60 * 60 * 1000;
+
 export type TokenKind = 'invite' | 'device';
 
 const PREFIX: Record<TokenKind, string> = { invite: 'bi', device: 'bd' };
@@ -45,6 +51,10 @@ export function checkInvite(invite: InviteState, nowIso: string): InviteCheck {
     return { ok: false, reason: 'used' };
   }
   return { ok: true };
+}
+
+export function deviceExpiry(nowIso: string): string {
+  return new Date(new Date(nowIso).getTime() + DEVICE_TTL_MS).toISOString();
 }
 
 export function inviteExpiry(nowIso: string): string {
