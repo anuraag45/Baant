@@ -118,7 +118,7 @@ Skipped:
 - Sync is last writer wins per record, decided by each phone's clock. Two people editing the same expense offline keep only the later edit, and a phone with a badly wrong clock can win or lose unfairly.
 - No accounts, so a lost device token means rejoining through a fresh invite link. A person who already joined cannot be claimed again, so the old entry stays "Already joined" and the person joins as a new name.
 - Soft-deleted records are purged from a phone after 30 days. A phone that was offline longer than that and still holds the live copy can bring a deleted expense back.
-- No push notifications. Flatmates see changes when they open the app, return to it, or the 30 second refresh runs.
+- Web push is optional (VAPID keys and a daily cron). Without it flatmates see changes when they open the app, return to it, or the 30 second refresh runs. The daily cron means reminders are at most once a day.
 - A UPI link opens the payment app but cannot confirm that the payment happened. Settling is always a manual "Mark as settled".
 - Gemini free tier is rate limited. Local parsing covers the common cases, and image reading needs the API.
 - Amounts are INR only.
@@ -143,11 +143,15 @@ Done:
 
 - v2 extras: minimal-transfer settle-up, payments filter, per-person summary page, sync conflict note and Hinglish labels (see V2 audit).
 
-Not done:
+- v2 management and import: statement import screen (paste or file, preview, confirm, Undo for the whole batch, re-import adds nothing twice), delete by button or swipe with Undo, member removal when the balance is zero, phone list with sign out and move to a new phone, device token expiry, optional web push with a daily reminder cron.
+- v2 integration pass: all migrations applied on a fresh real PostgreSQL, `npm run test:pg` and `npm run smoke:pg` pass, and `npm run smoke:ui` drives the main flows in Chromium at 390x844 on a production build with no console errors and no horizontal overflow.
 
-- Statement import screen. The reconciliation logic and tests exist in `src/lib/core/statementImport.ts` but no UI uses it.
-- Swipe to delete. Delete is a tap with Undo.
-- Removing another person's device, and device token expiry (leaving from Settings and Erase already call the leave endpoint).
-- Member removal, and a way to move a joined person to a new phone without a new invite.
-- Push notifications and background sync when the app is closed.
-- End-to-end browser test of the join flow across two real browsers.
+## Not done or only partly done
+
+- Multiple groups and trip mode were skipped on purpose (see V2 audit).
+- No real push delivery was tested. Tests use a fake push service. The headless browser showed notifications as blocked, which is a real state but not a successful subscription.
+- No real Vercel, Neon or Supabase deploy was made. DEPLOY.md follows the configuration and the local PostgreSQL run.
+- Undo restores the local copy. After a delete has synced, a flatmate's concurrent edit can still win under last writer wins, and a phone offline for over 30 days can resurrect a deleted record.
+- Swipe to delete was exercised with synthetic touch events in Chromium, not on real iOS or Android hardware.
+- The UI smoke covers one viewport and one browser engine. It does not run in CI.
+- Hinglish covers Home, the tab bar and nudges only.

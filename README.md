@@ -47,7 +47,10 @@ Requires Node 20+ (developed on Node 24, npm 11).
 npm run typecheck && npm run lint && npm test && npm run build
 npm run test:pg      # repo contract suite on a real, throwaway PostgreSQL (embedded-postgres, no Docker)
 npm run smoke:pg     # after a build: next start on that PostgreSQL, /api/health and the two-client sync smoke
+npm run smoke:ui     # after a build: Chromium at 390x844 through the main flows; screenshots in .smoke/ (git-ignored)
 ```
+
+`smoke:ui` uses Playwright (`npx playwright install chromium` once). It starts its own server on port 3931 (`UI_SMOKE_PORT`) with an empty data folder and no AI key, and fails on any console error, page error or horizontal overflow. It is not part of `npm test`.
 
 ## How sharing works
 
@@ -91,7 +94,7 @@ Full guide: [docs/DEPLOY.md](docs/DEPLOY.md) (Vercel with Neon or Supabase, env 
 
 ## Known limits
 
-- No push notifications. Others see your change when they open the app, return to it, or on the 30 second refresh.
+- Web push is optional and needs VAPID keys. Without it, others see your change when they open the app, return to it, or on the 30 second refresh.
 - A UPI link opens the payment app but cannot confirm payment. You always tap **Mark as settled**.
 - Free-tier Gemini is rate limited. Local parsing covers common messages, and receipt photos need the API.
 - Last writer wins by each phone's clock, per record. If two people edit the same expense offline, the later edit is kept.
@@ -100,6 +103,19 @@ Full guide: [docs/DEPLOY.md](docs/DEPLOY.md) (Vercel with Neon or Supabase, env 
 - Device tokens expire after 90 days without use. "Stop sharing on this phone" and "Erase everything" in Settings tell the server this phone left (`POST /api/devices/leave`, best effort: if the phone is offline the server keeps the token and member). Settings also lists the household's phones so you can sign one out or make a one-time "move to a new phone" link. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
 - The file adapter rereads `.data/ledger.json` on each request. It suits one household of a handful of people and a few phones, roughly tens of households. Use `DATABASE_URL` beyond that.
 - INR only.
+
+## Not done or only partly done
+
+- **Multiple groups** and a group switcher. One shared household per phone. Friend IOUs cover a second ledger.
+- **Trip mode** (an end date for a group). Skipped with multiple groups.
+- **Push delivery is untested on a real device.** The payloads, subscriptions, cron job and de-duplication are covered by tests with a fake push service. No real push service, browser permission prompt or iPhone Home Screen install was exercised. In the headless browser smoke, notifications showed the "blocked" state.
+- **No real Vercel, Neon or Supabase deploy** was made. Real PostgreSQL was tested locally with embedded-postgres. `docs/DEPLOY.md` is written from the configuration, not from a live deploy.
+- **Undo and sync.** Undo restores your phone's copy. If the delete already synced and a flatmate edited the record in between, last writer wins decides the result. A phone offline for more than 30 days can bring a deleted expense back.
+- **Sync conflicts** are last writer wins by phone clock. The conflict note cannot say who changed a record.
+- **Swipe to delete** was checked with touch events in Chromium only, not on iOS Safari or a real Android phone. Mouse users get the Delete button.
+- **Hinglish** covers Home, the tab bar and nudges. Other screens are English.
+- **Two real browsers joining one household** end to end is covered by `scripts/sync-smoke.mjs` over HTTP, not by a UI test.
+- INR only, no accounts, no percent split mode (shares with weights summing to 100 do the same job).
 
 ## Paste anything, scan a receipt
 

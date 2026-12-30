@@ -138,3 +138,8 @@ npm run build && npm run smoke:pg   # throwaway database, next start, /api/healt
 ```
 
 PostgreSQL refuses to run as root. When the scripts run as root (some containers), the database process drops to uid 1000 (`PG_RUN_AS_UID` to change it) with `setpriv` and uses TCP only. `PG_PORT` picks a fixed port, `PG_VERBOSE=1` prints server logs.
+
+## What was and was not tested
+
+- Tested: all migrations on a fresh embedded PostgreSQL, the repo contract suite (`npm run test:pg`), `next start` on PostgreSQL with the two-client sync smoke (`npm run smoke:pg`), and a Chromium run at 390x844 on a production build (`npm run smoke:ui`, file store).
+- Not tested: a real Vercel, Neon or Supabase deployment, pooled connection strings, the Vercel cron trigger, and push delivery to a real phone. Treat the first deploy as the test: check `/api/health`, then share a household from two phones.
