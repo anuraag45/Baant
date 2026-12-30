@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { amountToPaise } from '@/lib/amount';
 import { addMember, quickIou } from '@/lib/ledger/actions';
 import { renameHousehold, updateMemberContact } from '@/lib/ledger/manage';
+import { browserEngine } from '@/lib/ledger/syncBrowser';
 import { eraseState, validateState } from '@/lib/ledger/store';
 import { downloadText, ledgerCsv } from '@/lib/export';
 import { getPrefs, getServerPrefs, setPrefs, subscribePrefs, type Theme } from '@/lib/prefs';
@@ -105,6 +106,8 @@ export function SettingsScreen() {
   };
 
   const erase = () => {
+    // Forget the device token and cursor first. The shared copy stays for flatmates.
+    void browserEngine().stopSharing();
     eraseState();
     try {
       localStorage.removeItem('baant:onboarding');
@@ -254,7 +257,7 @@ export function SettingsScreen() {
         </p>
       </Section>
 
-      <Section title="Erase everything" hint="This is the one thing that cannot be undone.">
+      <Section title="Erase everything" hint="This cannot be undone on this phone. If you share with flatmates, their copy stays as it is and you leave the household.">
         <label className="block">
           <span className="label">Type {ERASE_WORD} to confirm</span>
           <input className="field" value={confirmText} autoComplete="off" onChange={(e) => setConfirmText(e.target.value)} />

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { inviteMessage, inviteWhatsappHref } from '@/lib/inviteMessage';
 import { syncErrorMessage } from '@/lib/ledger/sync';
 import { browserEngine } from '@/lib/ledger/syncBrowser';
@@ -16,6 +16,21 @@ export function ShareSection() {
   const [error, setError] = useState('');
   const [inviteUrl, setInviteUrl] = useState('');
   const [confirmStop, setConfirmStop] = useState(false);
+
+  const stopRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const askedStop = useRef(false);
+
+  // Keep keyboard focus on the inline confirmation instead of letting it fall to the page.
+  useEffect(() => {
+    if (confirmStop) {
+      askedStop.current = true;
+      keepRef.current?.focus();
+    } else if (askedStop.current) {
+      askedStop.current = false;
+      stopRef.current?.focus();
+    }
+  }, [confirmStop]);
 
   if (!household || !me) {
     return null;
@@ -124,20 +139,33 @@ export function ShareSection() {
                   type="button"
                   className="btn-quiet flex-1 !border-owe !text-owe"
                   onClick={() => {
-                    browserEngine().stopSharing();
                     setConfirmStop(false);
                     setInviteUrl('');
-                    notify('Stopped sharing on this phone. Your ledger is still here.');
+                    void browserEngine()
+                      .stopSharing()
+                      .then((told) =>
+                        told
+                          ? notify('Stopped sharing on this phone. Your ledger is still here.')
+                          : notify(
+                              'Stopped sharing on this phone, but the server could not be reached, so your name may still show as joined.',
+                              'error',
+                            ),
+                      );
                   }}
                 >
                   Yes, stop
                 </button>
-                <button type="button" className="btn-quiet flex-1" onClick={() => setConfirmStop(false)}>
+                <button
+                  type="button"
+                  className="btn-quiet flex-1"
+                  ref={keepRef}
+                  onClick={() => setConfirmStop(false)}
+                >
                   Keep sharing
                 </button>
               </div>
             ) : (
-              <button type="button" className="btn-text" onClick={() => setConfirmStop(true)}>
+              <button type="button" className="btn-text" ref={stopRef} onClick={() => setConfirmStop(true)}>
                 Stop sharing on this phone
               </button>
             )}

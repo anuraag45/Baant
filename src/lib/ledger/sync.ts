@@ -274,8 +274,13 @@ export function createSyncEngine(deps: SyncDeps) {
         delete known[id];
       }
     }
+    const latest = deps.getConfig();
+    if (!latest) {
+      // Sharing was stopped while this round trip was running. Do not bring the config back.
+      return { ok: true, pushed: countOf(pending), pulled };
+    }
     deps.setConfig({
-      ...(deps.getConfig() ?? config),
+      ...latest,
       cursor,
       pushedUpTo: startedAt,
       lastSyncedAt: deps.now(),
@@ -349,9 +354,20 @@ export function createSyncEngine(deps: SyncDeps) {
     return { ok: true, data: { householdId: data.householdId } };
   }
 
-  /** Stops syncing on this phone. The ledger stays; nothing is deleted. */
-  function stopSharing(): void {
+  /**
+   * Stops syncing on this phone. The ledger stays; nothing is deleted. The local sync state is
+   * cleared first and always, then the server is told so the member can be claimed again.
+   * Resolves to false when the server could not be reached (the phone still stopped).
+   */
+  async function stopSharing(): Promise<boolean> {
+    const config = deps.getConfig();
     deps.setConfig(null);
+    if (!config) {
+      return true;
+    }
+    const reply = await post<{ left: true }>('/api/devices/leave', {}, config.deviceToken);
+    // "unauthorized" means the server already dropped this phone, which is the goal.
+    return reply.ok || reply.reason === 'unauthorized';
   }
 
   return { sync, startSharing, newInvite, peek, join, stopSharing };

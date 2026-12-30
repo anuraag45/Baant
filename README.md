@@ -77,7 +77,7 @@ npx prisma db push         # quick start without migration files
 - Last writer wins by each phone's clock, per record. If two people edit the same expense offline, the later edit is kept.
 - A person can be claimed once. If someone loses their phone they rejoin under a new name through a fresh link.
 - The Prisma repo is tested with a mocked client, not against a live database. Treat PostgreSQL as unverified until you run it once against your own database. It has a unique constraint on one device per member, so a double claim fails instead of succeeding twice.
-- Device tokens do not expire. Settings can revoke the phone you are on (`POST /api/devices/leave`), but there is no way yet to remove another person's phone. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
+- Device tokens do not expire. "Stop sharing on this phone" and "Erase everything" in Settings tell the server this phone left (`POST /api/devices/leave`, best effort: if the phone is offline the server keeps the token and member), but there is no way yet to remove another person's phone. Anyone who has the household's invite link before it expires (7 days) can join as a new member.
 - The file adapter rereads `.data/ledger.json` on each request. It suits one household of a handful of people and a few phones, roughly tens of households. Use `DATABASE_URL` beyond that.
 - INR only.
 

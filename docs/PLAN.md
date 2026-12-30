@@ -94,7 +94,7 @@ Personal budgets, account balances and net worth, financial health score, spendi
 - The Prisma adapter is covered by mapping tests with a mocked client. It has not been run against a live PostgreSQL in this build. Device has a unique (householdId, memberId) constraint and a unique violation maps to member_taken, but the race itself is untested on a real database.
 - Pushes are rejected when a timestamp is more than 5 minutes ahead of the server clock (`clock_skew`) or names a person who is not a member (`bad_reference`). Skew inside 5 minutes is still decided by phone clocks.
 - Rate limit keys ignore `X-Forwarded-For` unless `TRUST_PROXY` is set. Without it all callers share one bucket. Authenticated sync and invite calls are limited to 120 a minute per device.
-- Device tokens never expire and only the calling phone can be revoked (`POST /api/devices/leave`). Removing another person's phone is not built. The file adapter rereads the whole database per request and is meant for a handful of households.
+- Device tokens never expire and only the calling phone can be revoked, from Settings (`POST /api/devices/leave`, skipped if the phone is offline, in which case the token stays valid on the server). Removing another person's phone is not built. The file adapter rereads the whole database per request and is meant for a handful of households.
 
 ## Status
 
