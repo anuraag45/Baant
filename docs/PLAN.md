@@ -111,7 +111,7 @@ Not done:
 - Statement import screen. The reconciliation logic and tests exist in `src/lib/core/statementImport.ts` but no UI uses it.
 - Swipe to delete. Delete is a tap with Undo.
 - Live PostgreSQL run of the Prisma repo (no database was available).
-- Settings button that calls the leave endpoint (the API exists), removing another person's device, and token expiry.
+- Removing another person's device, and device token expiry (leaving from Settings and Erase already call the leave endpoint).
 - Member removal, and a way to move a joined person to a new phone without a new invite.
 - Push notifications and background sync when the app is closed.
 - End-to-end browser test of the join flow across two real browsers.
