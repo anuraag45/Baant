@@ -1,3 +1,142 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Palette: warm paper, ink text, one marigold accent. Text pairs are AA (4.5:1) or better. */
+:root {
+  color-scheme: light;
+  --canvas: 251 247 240;
+  --surface: 255 255 255;
+  --sunken: 244 237 226;
+  --ink: 28 25 23;
+  --muted: 95 87 79;
+  --line: 231 223 211;
+  --accent: 245 165 36;
+  --on-accent: 28 25 23;
+  --accent-ink: 138 68 0;
+  --get: 11 107 69;
+  --get-soft: 222 243 232;
+  --owe: 168 50 28;
+  --owe-soft: 252 231 225;
+  --shadow: 60 40 10;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: 20 17 14;
+  --surface: 30 26 22;
+  --sunken: 41 35 29;
+  --ink: 245 239 230;
+  --muted: 188 178 165;
+  --line: 56 48 40;
+  --accent: 245 165 36;
+  --on-accent: 28 25 23;
+  --accent-ink: 255 193 90;
+  --get: 95 214 160;
+  --get-soft: 22 52 40;
+  --owe: 255 156 133;
+  --owe-soft: 66 32 26;
+  --shadow: 0 0 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --canvas: 20 17 14;
+    --surface: 30 26 22;
+    --sunken: 41 35 29;
+    --ink: 245 239 230;
+    --muted: 188 178 165;
+    --line: 56 48 40;
+    --accent: 245 165 36;
+    --on-accent: 28 25 23;
+    --accent-ink: 255 193 90;
+    --get: 95 214 160;
+    --get-soft: 22 52 40;
+    --owe: 255 156 133;
+    --owe-soft: 66 32 26;
+    --shadow: 0 0 0;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    min-height: 100dvh;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  :focus-visible {
+    outline: 3px solid rgb(var(--accent-ink));
+    outline-offset: 2px;
+    border-radius: 0.5rem;
+  }
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+  }
+  /* 16px minimum stops iOS from zooming into fields. */
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}
+
+@layer components {
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum';
+  }
+  .tap {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .btn {
+    @apply tap inline-flex items-center justify-center gap-2 rounded-full px-5 py-3 text-base font-semibold transition-transform active:scale-[0.97];
+  }
+  .btn-primary {
+    @apply btn bg-accent text-on-accent;
+  }
+  .btn-quiet {
+    @apply btn border border-line bg-surface text-ink;
+  }
+  .btn-text {
+    @apply tap inline-flex items-center justify-center gap-1 rounded-full px-3 text-sm font-semibold text-accent-ink;
+  }
+  .field {
+    @apply tap w-full rounded-2xl border border-line bg-surface px-4 py-3 text-ink placeholder:text-muted/80;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-muted;
+  }
+  .card {
+    @apply rounded-card border border-line bg-surface shadow-card;
+  }
+  .chip {
+    @apply tap inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-sm font-semibold text-ink transition-colors;
+  }
+  .chip[aria-pressed='true'] {
+    @apply border-transparent bg-accent text-on-accent;
+  }
+  .skeleton {
+    @apply animate-pulse2 rounded-2xl bg-sunken;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
