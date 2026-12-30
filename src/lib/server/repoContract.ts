@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEVICE_TTL_MS, hashToken, newToken } from './tokens';
 import { T0, at, expense, house, member, records } from './testkit';
-import type { LedgerRepo } from './repo';
+import type { LedgerRepo, PushPrefs } from './repo';
 
 export type RepoHarness = { repo: LedgerRepo; teardown?: () => Promise<void> | void };
 
@@ -320,6 +320,92 @@ export function describeRepoContract(make: () => Promise<RepoHarness>): void {
       const expired = await repo.redeemInvite({ inviteTokenHash: hashToken(move), claim: { memberId: 'm1' }, deviceTokenHash: hashToken(newToken('device')), now: late });
       expect(expired).toEqual({ ok: false, reason: 'expired' });
       expect(await repo.findDevice(hashToken(device))).not.toBeNull();
+    });
+  });
+
+  describe('push subscriptions', () => {
+    const prefs: PushPrefs = { expenses: true, settlements: true, bills: true, owed: true, amounts: false, lang: 'english' };
+    const sub = (deviceId: string, endpoint: string, over: Partial<PushPrefs> = {}) => ({
+      deviceId,
+      endpoint,
+      p256dh: 'key-' + deviceId,
+      auth: 'auth-' + deviceId,
+      prefs: { ...prefs, ...over },
+      now: at(1),
+    });
+
+    it('stores one subscription per device and replaces it', async () => {
+      const { device } = await setup();
+      const id = (await repo.findDevice(hashToken(device)))!.id;
+      expect(await repo.listPushSubscriptions('h1')).toEqual([]);
+      await repo.savePushSubscription(sub(id, 'https://fcm.googleapis.com/a'));
+      await repo.savePushSubscription(sub(id, 'https://fcm.googleapis.com/b', { lang: 'hinglish', amounts: true }));
+      const list = await repo.listPushSubscriptions('h1');
+      expect(list).toEqual([
+        {
+          deviceId: id,
+          memberId: 'm1',
+          endpoint: 'https://fcm.googleapis.com/b',
+          p256dh: 'key-' + id,
+          auth: 'auth-' + id,
+          prefs: { ...prefs, lang: 'hinglish', amounts: true },
+        },
+      ]);
+      expect(await repo.listPushHouseholds()).toEqual(['h1']);
+    });
+
+    it('gives an endpoint to the newest device that registers it', async () => {
+      const { device, invite } = await setup();
+      const first = (await repo.findDevice(hashToken(device)))!.id;
+      const joined = await repo.redeemInvite({ inviteTokenHash: hashToken(invite), claim: { memberId: 'm2' }, deviceTokenHash: hashToken(newToken('device')), now: at(2) });
+      expect(joined.ok).toBe(true);
+      const second = (await repo.listDevices('h1')).find((d) => d.id !== first)!.id;
+      await repo.savePushSubscription(sub(first, 'https://fcm.googleapis.com/same'));
+      await repo.savePushSubscription(sub(second, 'https://fcm.googleapis.com/same'));
+      expect((await repo.listPushSubscriptions('h1')).map((s) => s.deviceId)).toEqual([second]);
+    });
+
+    it('ignores a device that does not exist', async () => {
+      await setup();
+      await repo.savePushSubscription(sub('nope', 'https://fcm.googleapis.com/x'));
+      expect(await repo.listPushSubscriptions('h1')).toEqual([]);
+      expect(await repo.listPushHouseholds()).toEqual([]);
+    });
+
+    it('removes by device and by endpoint', async () => {
+      const { device } = await setup();
+      const id = (await repo.findDevice(hashToken(device)))!.id;
+      await repo.savePushSubscription(sub(id, 'https://fcm.googleapis.com/a'));
+      await repo.removePushSubscription(id);
+      expect(await repo.listPushSubscriptions('h1')).toEqual([]);
+      await repo.savePushSubscription(sub(id, 'https://fcm.googleapis.com/a'));
+      await repo.removePushSubscriptionByEndpoint('https://fcm.googleapis.com/a');
+      expect(await repo.listPushSubscriptions('h1')).toEqual([]);
+      await expect(repo.removePushSubscription(id)).resolves.toBeUndefined();
+    });
+
+    it('drops the subscription when its device is removed', async () => {
+      const { device } = await setup();
+      const id = (await repo.findDevice(hashToken(device)))!.id;
+      await repo.savePushSubscription(sub(id, 'https://fcm.googleapis.com/a'));
+      await repo.removeDevice(id);
+      expect(await repo.listPushSubscriptions('h1')).toEqual([]);
+      expect(await repo.listPushHouseholds()).toEqual([]);
+    });
+
+    it('claims a reminder once and forgets old ones', async () => {
+      await setup();
+      expect(await repo.claimReminder('h1', 'bill:r1:2025-06-03:d1', at(0))).toBe(true);
+      expect(await repo.claimReminder('h1', 'bill:r1:2025-06-03:d1', at(5))).toBe(false);
+      expect(await repo.claimReminder('h1', 'bill:r1:2025-07-03:d1', at(5))).toBe(true);
+      const later = at(61 * 24 * 60);
+      expect(await repo.claimReminder('h1', 'bill:r1:2025-06-03:d1', later)).toBe(true);
+    });
+
+    it('claims exactly once under concurrent callers', async () => {
+      await setup();
+      const results = await Promise.all(Array.from({ length: 5 }, () => repo.claimReminder('h1', 'owe:d1:w1', at(1))));
+      expect(results.filter(Boolean)).toHaveLength(1);
     });
   });
 

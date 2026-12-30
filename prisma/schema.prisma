@@ -38,6 +38,7 @@ model Household {
   recurring   Recurring[]
   invites     Invite[]
   devices     Device[]
+  reminders   PushReminder[]
 }
 
 model Member {
@@ -150,7 +151,32 @@ model Device {
   /// The token stops working after this time. Slides forward each time the device is used.
   expiresAt   String?
   household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  push        PushSubscription?
 
   /// A member is claimed by one device. PostgreSQL allows many NULL memberId rows.
   @@unique([householdId, memberId])
+}
+
+/// A phone's web push subscription. At most one per device. The keys are the browser's public
+/// encryption keys for this subscription (not the server's VAPID keys, which live only in env).
+model PushSubscription {
+  deviceId  String   @id
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  /// PushPrefs as JSON: which kinds of notification, language, whether amounts are shown.
+  prefs     Json
+  createdAt String
+  updatedAt String
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+}
+
+/// Marks a reminder as sent so it goes out once per window. Pruned after 60 days.
+model PushReminder {
+  householdId String
+  key         String
+  sentAt      String
+  household   Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@id([householdId, key])
 }

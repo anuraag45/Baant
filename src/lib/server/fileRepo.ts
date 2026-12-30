@@ -14,9 +14,11 @@ import type {
   DeviceListItem,
   LedgerRepo,
   PeekResult,
+  PushSubscriptionRow,
   RecordsPage,
   RedeemInput,
   RedeemResult,
+  SavePushSubscriptionInput,
 } from './repo';
 
 type Slot<T> = { rev: number; record: T };
@@ -43,12 +45,21 @@ type InviteRow = {
 
 type DeviceRow = DeviceInfo & { tokenHash: string; createdAt: string; label?: string | null };
 
+type PushRow = SavePushSubscriptionInput & { createdAt: string };
+
 type Db = {
   version: 1;
   households: Record<string, HouseholdData>;
   invites: InviteRow[];
   devices: DeviceRow[];
+  /** Added after the first release: files written before it do not have these. */
+  push?: PushRow[];
+  /** "householdId|key" to the time the reminder went out. */
+  reminders?: Record<string, string>;
 };
+
+/** Sent-reminder markers older than this are forgotten. */
+const REMINDER_KEEP_MS = 60 * 86_400_000;
 
 const FILE_NAME = 'ledger.json';
 
@@ -235,6 +246,8 @@ export class FileRepo implements LedgerRepo {
       if (moving) {
         // The old phone stops syncing the moment the new one joins.
         db.devices = db.devices.filter((d) => !(d.householdId === house.id && d.memberId === memberId));
+        const alive = new Set(db.devices.map((d) => d.id));
+        db.push = (db.push ?? []).filter((p) => alive.has(p.deviceId));
       }
       db.devices.push({
         id: randomUUID(),
@@ -311,6 +324,8 @@ export class FileRepo implements LedgerRepo {
       db.devices = db.devices.filter(
         (d) => !(d.householdId === householdId && d.memberId !== null && removed.has(d.memberId)),
       );
+      const alive = new Set(db.devices.map((d) => d.id));
+      db.push = (db.push ?? []).filter((p) => alive.has(p.deviceId));
       const count = before - db.devices.length;
       return { result: count, dirty: count > 0 };
     });
@@ -320,7 +335,90 @@ export class FileRepo implements LedgerRepo {
     return this.run((db) => {
       const before = db.devices.length;
       db.devices = db.devices.filter((d) => d.id !== deviceId);
-      return { result: undefined, dirty: db.devices.length !== before };
+      const pushBefore = db.push?.length ?? 0;
+      db.push = (db.push ?? []).filter((p) => p.deviceId !== deviceId);
+      return { result: undefined, dirty: db.devices.length !== before || db.push.length !== pushBefore };
+    });
+  }
+
+  savePushSubscription(input: SavePushSubscriptionInput): Promise<void> {
+    return this.run((db) => {
+      if (!db.devices.some((d) => d.id === input.deviceId)) {
+        return { result: undefined, dirty: false };
+      }
+      db.push = (db.push ?? []).filter((p) => p.deviceId !== input.deviceId && p.endpoint !== input.endpoint);
+      db.push.push({ ...input, createdAt: input.now });
+      return { result: undefined, dirty: true };
+    });
+  }
+
+  removePushSubscription(deviceId: string): Promise<void> {
+    return this.run((db) => {
+      const before = db.push?.length ?? 0;
+      db.push = (db.push ?? []).filter((p) => p.deviceId !== deviceId);
+      return { result: undefined, dirty: db.push.length !== before };
+    });
+  }
+
+  removePushSubscriptionByEndpoint(endpoint: string): Promise<void> {
+    return this.run((db) => {
+      const before = db.push?.length ?? 0;
+      db.push = (db.push ?? []).filter((p) => p.endpoint !== endpoint);
+      return { result: undefined, dirty: db.push.length !== before };
+    });
+  }
+
+  listPushSubscriptions(householdId: string): Promise<PushSubscriptionRow[]> {
+    return this.run((db) => {
+      const devices = new Map(db.devices.filter((d) => d.householdId === householdId).map((d) => [d.id, d]));
+      return {
+        result: (db.push ?? [])
+          .filter((p) => devices.has(p.deviceId))
+          .map((p) => ({
+            deviceId: p.deviceId,
+            memberId: devices.get(p.deviceId)?.memberId ?? null,
+            endpoint: p.endpoint,
+            p256dh: p.p256dh,
+            auth: p.auth,
+            prefs: p.prefs,
+          }))
+          .sort((a, b) => (a.deviceId < b.deviceId ? -1 : 1)),
+        dirty: false,
+      };
+    });
+  }
+
+  listPushHouseholds(): Promise<string[]> {
+    return this.run((db) => {
+      const byDevice = new Map(db.devices.map((d) => [d.id, d.householdId]));
+      const ids = new Set<string>();
+      for (const p of db.push ?? []) {
+        const household = byDevice.get(p.deviceId);
+        if (household) {
+          ids.add(household);
+        }
+      }
+      return { result: [...ids].sort(), dirty: false };
+    });
+  }
+
+  claimReminder(householdId: string, key: string, now: string): Promise<boolean> {
+    return this.run((db) => {
+      const reminders = (db.reminders ??= {});
+      const id = `${householdId}|${key}`;
+      const cutoff = new Date(Date.parse(now) - REMINDER_KEEP_MS).toISOString();
+      let pruned = false;
+      for (const [old, sentAt] of Object.entries(reminders)) {
+        if (sentAt < cutoff) {
+          delete reminders[old];
+          pruned = true;
+        }
+      }
+      if (reminders[id] !== undefined) {
+        return { result: false, dirty: pruned };
+      }
+      reminders[id] = now;
+      return { result: true, dirty: true };
     });
   }
 

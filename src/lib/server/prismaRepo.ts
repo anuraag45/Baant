@@ -25,12 +25,18 @@ import type {
   DeviceListItem,
   LedgerRepo,
   PeekResult,
+  PushPrefs,
+  PushSubscriptionRow,
   RecordsPage,
   RedeemInput,
   RedeemResult,
+  SavePushSubscriptionInput,
 } from './repo';
 
 type Tx = Prisma.TransactionClient;
+
+/** Sent-reminder markers older than this are forgotten. */
+const REMINDER_KEEP_MS = 60 * 86_400_000;
 type Existing = { id: string; updatedAt: string; deletedAt?: string };
 
 /** PostgreSQL storage through Prisma. Selected only when DATABASE_URL is set. */
@@ -258,6 +264,74 @@ export class PrismaRepo implements LedgerRepo {
       where: { householdId, memberId: { in: removed.map((m) => m.id) } },
     });
     return result.count;
+  }
+
+  async savePushSubscription(input: SavePushSubscriptionInput): Promise<void> {
+    await this.db.$transaction(async (tx) => {
+      // A browser endpoint belongs to one device: a new sign-in in the same browser takes it over.
+      await tx.pushSubscription.deleteMany({ where: { endpoint: input.endpoint, deviceId: { not: input.deviceId } } });
+      const device = await tx.device.findUnique({ where: { id: input.deviceId }, select: { id: true } });
+      if (!device) {
+        return;
+      }
+      const data = {
+        endpoint: input.endpoint,
+        p256dh: input.p256dh,
+        auth: input.auth,
+        prefs: input.prefs as unknown as Prisma.InputJsonValue,
+        updatedAt: input.now,
+      };
+      await tx.pushSubscription.upsert({
+        where: { deviceId: input.deviceId },
+        create: { deviceId: input.deviceId, createdAt: input.now, ...data },
+        update: data,
+      });
+    });
+  }
+
+  async removePushSubscription(deviceId: string): Promise<void> {
+    await this.db.pushSubscription.deleteMany({ where: { deviceId } });
+  }
+
+  async removePushSubscriptionByEndpoint(endpoint: string): Promise<void> {
+    await this.db.pushSubscription.deleteMany({ where: { endpoint } });
+  }
+
+  async listPushSubscriptions(householdId: string): Promise<PushSubscriptionRow[]> {
+    const rows = await this.db.pushSubscription.findMany({
+      where: { device: { householdId } },
+      include: { device: { select: { memberId: true } } },
+      orderBy: { deviceId: 'asc' },
+    });
+    return rows.map((r) => ({
+      deviceId: r.deviceId,
+      memberId: r.device.memberId,
+      endpoint: r.endpoint,
+      p256dh: r.p256dh,
+      auth: r.auth,
+      prefs: r.prefs as unknown as PushPrefs,
+    }));
+  }
+
+  async listPushHouseholds(): Promise<string[]> {
+    const rows = await this.db.device.findMany({
+      where: { push: { isNot: null } },
+      select: { householdId: true },
+      distinct: ['householdId'],
+      orderBy: { householdId: 'asc' },
+    });
+    return rows.map((r) => r.householdId);
+  }
+
+  async claimReminder(householdId: string, key: string, now: string): Promise<boolean> {
+    const cutoff = new Date(Date.parse(now) - REMINDER_KEEP_MS).toISOString();
+    await this.db.pushReminder.deleteMany({ where: { householdId, sentAt: { lt: cutoff } } });
+    // The primary key makes this atomic: only one concurrent caller inserts the row.
+    const result = await this.db.pushReminder.createMany({
+      data: [{ householdId, key, sentAt: now }],
+      skipDuplicates: true,
+    });
+    return result.count === 1;
   }
 
   async getRecords(householdId: string, since: number): Promise<RecordsPage> {

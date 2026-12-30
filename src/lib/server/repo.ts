@@ -20,6 +20,40 @@ export type DeviceListItem = {
   lastSeenAt: string | null;
 };
 
+/** What a phone wants to hear about. Stored with its push subscription. */
+export type PushPrefs = {
+  /** A flatmate added an expense that involves me. */
+  expenses: boolean;
+  /** A flatmate recorded a payment to or from me. */
+  settlements: boolean;
+  /** A bill is due within 2 days. */
+  bills: boolean;
+  /** I have owed money for 7 or more days. */
+  owed: boolean;
+  /** Put rupee amounts in the notification text. Off by default. */
+  amounts: boolean;
+  lang: 'english' | 'hinglish';
+};
+
+/** One phone's web push subscription. A device has at most one. */
+export type PushSubscriptionRow = {
+  deviceId: string;
+  memberId: string | null;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  prefs: PushPrefs;
+};
+
+export type SavePushSubscriptionInput = {
+  deviceId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  prefs: PushPrefs;
+  now: string;
+};
+
 export type CreateHouseholdInput = {
   householdId: string;
   name: string;
@@ -92,6 +126,21 @@ export interface LedgerRepo {
   touchDevice(deviceId: string, now: string): Promise<void>;
   /** Deletes the devices of every member whose record is a tombstone. Returns how many were revoked. */
   revokeRemovedMembersDevices(householdId: string): Promise<number>;
+  /** Stores or replaces this device's push subscription. A browser endpoint belongs to one device. */
+  savePushSubscription(input: SavePushSubscriptionInput): Promise<void>;
+  /** Forgets this device's push subscription. */
+  removePushSubscription(deviceId: string): Promise<void>;
+  /** Forgets a subscription the push service said is gone (404 or 410). */
+  removePushSubscriptionByEndpoint(endpoint: string): Promise<void>;
+  /** Subscriptions of every device in a household. */
+  listPushSubscriptions(householdId: string): Promise<PushSubscriptionRow[]>;
+  /** Households that have at least one push subscription, for the reminder job. */
+  listPushHouseholds(): Promise<string[]>;
+  /**
+   * Marks a reminder as sent. Returns true for the first caller and false for every later one with
+   * the same key, so a reminder goes out once per window even if the job runs twice at once.
+   */
+  claimReminder(householdId: string, key: string, now: string): Promise<boolean>;
   /** Records changed after `since` (0 returns everything). */
   getRecords(householdId: string, since: number): Promise<RecordsPage>;
   /** Merges records with last-writer-wins and tombstones. Returns how many actually changed. */
