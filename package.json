@@ -29,6 +29,14 @@
     "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
+  "overrides": {
+    "next": {
+      "postcss": "$postcss"
+    },
+    "@prisma/config": {
+      "effect": "3.22.6"
+    }
+  },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
     "@testing-library/jest-dom": "^8.0.0",

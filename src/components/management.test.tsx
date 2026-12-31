@@ -415,11 +415,12 @@ describe('JoinScreen with a move link', () => {
 
 describe('SyncProvider when the server turns the phone away', () => {
   function Probe() {
-    const { signedOut, message, status } = useSync();
+    const { signedOut, message, status, syncNow } = useSync();
     return (
-      <p data-testid="probe">
-        {status}|{String(signedOut)}|{message}
-      </p>
+      <>
+        <p data-testid="probe">{status}|{String(signedOut)}|{message}</p>
+        <button type="button" onClick={() => void syncNow()}>Retry sync</button>
+      </>
     );
   }
 
@@ -459,5 +460,25 @@ describe('SyncProvider when the server turns the phone away', () => {
       setSyncConfig({ householdId: getState().households[0]!.id, deviceToken: 'bd_fresh', memberId: 'm', cursor: 0, pushedUpTo: '' });
     });
     await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('synced|false|'));
+  });
+
+  it('keeps a 403 visible on remount and sends again only when asked', async () => {
+    sharedSetup();
+    fetchMock.mockResolvedValue(json({ ok: false, reason: 'forbidden' }, 403));
+    const view = renderInLedger(<SyncProvider><Probe /></SyncProvider>);
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('error|false|Sync paused'));
+    expect(screen.getByTestId('probe')).toHaveTextContent(/cannot remove yourself/i);
+    view.unmount();
+    renderInLedger(<SyncProvider><Probe /></SyncProvider>);
+    expect(screen.getByTestId('probe')).toHaveTextContent('error|false|Sync paused');
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockResolvedValue(json({ ok: true, data: { records: { households: [], members: [], expenses: [], settlements: [], recurring: [] }, cursor: 2 } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry sync' }));
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('synced|false|'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

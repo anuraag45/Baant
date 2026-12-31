@@ -18,6 +18,7 @@ import {
   pendingCount,
   subscribeSyncConfig,
   syncErrorMessage,
+  SYNC_BLOCKED_MESSAGE,
   type SyncConfig,
   type SyncOutcome,
 } from '@/lib/ledger/sync';
@@ -81,9 +82,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const running = useRef(false);
   const again = useRef(false);
 
-  const syncNow = useCallback(async () => {
+  const sync = useCallback(async (retryBlocked = false) => {
     const current = getSyncConfig();
-    if (!current || current.deviceToken === rejected.current) {
+    if (!current || current.deviceToken === rejected.current || (current.syncBlocked && !retryBlocked)) {
       return;
     }
     if (running.current) {
@@ -100,13 +101,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     setPhase('syncing');
     let outcome: SyncOutcome;
     try {
-      outcome = await browserEngine().sync();
+      outcome = await browserEngine().sync(retryBlocked);
     } finally {
       running.current = false;
     }
     if (outcome.ok) {
       setPhase('idle');
       setMessage('');
+    } else if (outcome.reason === 'not_shared') {
+      setPhase('idle');
     } else if (isSignedOut(outcome.reason)) {
       rejected.current = current.deviceToken;
       setRejectedToken(current.deviceToken);
@@ -115,13 +118,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     } else if (outcome.reason === 'offline') {
       setPhase('offline');
       setMessage(syncErrorMessage('offline'));
-    } else if (outcome.reason !== 'not_shared') {
+    } else {
       setPhase('error');
       setMessage(syncErrorMessage(outcome.reason));
     }
     if (again.current) {
       again.current = false;
-      void syncNow();
+      void sync();
     }
   }, []);
 
@@ -155,15 +158,15 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     if (!ready || !shared) {
       return;
     }
-    void syncNow();
+    void sync();
     const visibleSync = () => {
       if (document.visibilityState === 'visible') {
-        void syncNow();
+        void sync();
       }
     };
     const onOnline = () => {
       setOfflineNow(false);
-      void syncNow();
+      void sync();
     };
     const onOffline = () => setOfflineNow(true);
     const timer = setInterval(visibleSync, POLL_MS);
@@ -178,16 +181,18 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [ready, shared, deviceToken, syncNow]);
+  }, [ready, shared, deviceToken, sync]);
 
   // Shortly after a local change, push it. The debounce batches quick edits into one request.
   useEffect(() => {
     if (!ready || !shared || waiting === 0) {
       return;
     }
-    const timer = setTimeout(() => void syncNow(), DEBOUNCE_MS);
+    const timer = setTimeout(() => void sync(), DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [ready, shared, waiting, syncNow]);
+  }, [ready, shared, waiting, sync]);
+
+  const syncNow = useCallback(() => sync(true), [sync]);
 
   const value = useMemo<SyncContextValue>(() => {
     if (!shared) {
@@ -196,13 +201,21 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const status: SyncStatus =
       phase === 'syncing'
         ? 'syncing'
-        : phase === 'error'
+        : phase === 'error' || config.syncBlocked
           ? 'error'
           : phase === 'offline' || offlineNow
             ? 'offline'
             : 'synced';
     const signedOut = config !== null && config.deviceToken === rejectedToken;
-    return { shared, status, waiting, message, signedOut, config, syncNow };
+    return {
+      shared,
+      status,
+      waiting,
+      message: config.syncBlocked && !signedOut ? SYNC_BLOCKED_MESSAGE : message,
+      signedOut,
+      config,
+      syncNow,
+    };
   }, [shared, phase, offlineNow, waiting, message, config, syncNow, rejectedToken]);
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

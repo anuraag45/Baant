@@ -35,6 +35,8 @@ export type SyncConfig = {
   /** Local changes up to this time are on the server. */
   pushedUpTo: string;
   lastSyncedAt?: string;
+  /** The server refused the current changes. Resume only after a manual retry. */
+  syncBlocked?: boolean;
   /**
    * Versions the server already has whose updatedAt is later than pushedUpTo (a phone clock that
    * runs behind the server's or a flatmate's). Without this they would look unsent forever.
@@ -56,6 +58,7 @@ export type SyncDeps = {
   updateState: (change: (state: LedgerState) => LedgerState) => void;
   getConfig: () => SyncConfig | null;
   setConfig: (config: SyncConfig | null) => void;
+  beforeSync?: () => Promise<void>;
   /** Base URL of the server, empty for the same origin. */
   baseUrl?: string;
   /** Short name for this phone in the devices list, such as "Android phone". */
@@ -256,7 +259,7 @@ export function syncErrorMessage(reason: ApiFailure | 'not_shared'): string {
     case 'unknown_member':
       return 'That person is no longer in the household. Pick again.';
     case 'forbidden':
-      return 'This phone is not allowed to do that. A phone can move or remove only itself.';
+      return 'The household server refused this action.';
     case 'clock_skew':
       return 'The clock on this phone looks wrong. Set the date and time to automatic and try again.';
     case 'bad_reference':
@@ -267,6 +270,9 @@ export function syncErrorMessage(reason: ApiFailure | 'not_shared'): string {
       return 'Something went wrong on the server. Try again in a moment.';
   }
 }
+
+export const SYNC_BLOCKED_MESSAGE =
+  'Sync paused because the server refused these changes. You can remove another person, but you cannot remove yourself or leave the household empty. Review your changes, then retry.';
 
 // ---------- engine ----------
 
@@ -289,7 +295,7 @@ export function createSyncEngine(deps: SyncDeps) {
       return body.ok ? { ok: true, data: body.data } : { ok: false, reason: body.reason };
     } catch {
       // A proxy error page or a missing route, not one of our answers.
-      return { ok: false, reason: response.status === 404 ? 'unavailable' : 'error' };
+      return { ok: false, reason: response.status === 403 ? 'forbidden' : response.status === 404 ? 'unavailable' : 'error' };
     }
   }
 
@@ -314,10 +320,14 @@ export function createSyncEngine(deps: SyncDeps) {
 
   let inFlight: Promise<SyncOutcome> | null = null;
 
-  async function runOnce(): Promise<SyncOutcome> {
+  async function runOnce(retryBlocked: boolean): Promise<SyncOutcome> {
+    await deps.beforeSync?.();
     const config = deps.getConfig();
     if (!config) {
       return { ok: false, reason: 'not_shared' };
+    }
+    if (config.syncBlocked && !retryBlocked) {
+      return { ok: false, reason: 'forbidden' };
     }
     // One millisecond back, so an edit made in the same millisecond is never skipped.
     const startedAt = new Date(Date.parse(deps.now()) - 1).toISOString();
@@ -335,7 +345,14 @@ export function createSyncEngine(deps: SyncDeps) {
 
     for (const chunk of chunks) {
       const reply = await post<SyncData>('/api/sync', { since: cursor, ...(chunk ? { records: chunk } : {}) }, config.deviceToken);
+      const latest = deps.getConfig();
+      if (latest?.deviceToken !== config.deviceToken) {
+        return { ok: false, reason: 'not_shared' };
+      }
       if (!reply.ok) {
+        if (reply.reason === 'forbidden' && !latest.syncBlocked) {
+          deps.setConfig({ ...latest, syncBlocked: true });
+        }
         return reply;
       }
       pulled += applyRemote(reply.data.records, config.householdId, waiting);
@@ -355,7 +372,7 @@ export function createSyncEngine(deps: SyncDeps) {
       }
     }
     const latest = deps.getConfig();
-    if (!latest) {
+    if (latest?.deviceToken !== config.deviceToken) {
       // Sharing was stopped while this round trip was running. Do not bring the config back.
       return { ok: true, pushed: countOf(pending), pulled };
     }
@@ -364,14 +381,15 @@ export function createSyncEngine(deps: SyncDeps) {
       cursor,
       pushedUpTo: startedAt,
       lastSyncedAt: deps.now(),
+      syncBlocked: undefined,
       known,
     });
     return { ok: true, pushed: countOf(pending), pulled };
   }
 
   /** Push and pull once. Overlapping calls share one round trip. */
-  function sync(): Promise<SyncOutcome> {
-    inFlight ??= runOnce().finally(() => {
+  function sync(retryBlocked = false): Promise<SyncOutcome> {
+    inFlight ??= runOnce(retryBlocked).finally(() => {
       inFlight = null;
     });
     return inFlight;
