@@ -153,6 +153,7 @@ export function ShareSection() {
               {status === 'offline' && `Offline. ${waiting} ${waiting === 1 ? 'change is' : 'changes are'} waiting.`}
               {status === 'error' && 'Sync needs attention.'}
             </p>
+            {status === 'error' && !signedOut && message && <p role="alert" className="text-sm text-owe">{message}</p>}
             {signedOut && (
               <div className="card space-y-2 border-owe p-4">
                 <p className="font-semibold text-owe">Sign in again with a new invite</p>

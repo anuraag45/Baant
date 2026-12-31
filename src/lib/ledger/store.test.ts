@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMember, createHousehold } from './actions';
 import { emptyState } from './model';
+import { createSyncEngine, type SyncConfig } from './sync';
 
 class FakeStorage {
   data = new Map<string, string>();
@@ -32,6 +33,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -124,6 +126,37 @@ describe('ledger store', () => {
     undo();
     expect(store.getState().members).toHaveLength(0);
     expect(JSON.parse(storage.data.get('baant:v1')!).members).toHaveLength(0);
+  });
+
+  it('holds a sync through the undo window and preserves another change during undo', async () => {
+    const store = await freshStore();
+    vi.useFakeTimers();
+    store.updateState((s) => createHousehold(s, { name: 'Flat' }).state);
+    const householdId = store.getState().households[0]!.id;
+    let config: SyncConfig | null = { householdId, deviceToken: 'token', memberId: 'me', cursor: 0, pushedUpTo: '' };
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      Response.json({ ok: true, data: { records: emptyState(), cursor: 1 } }),
+    );
+    const engine = createSyncEngine({
+      fetchFn,
+      now: () => new Date().toISOString(),
+      getState: store.getState,
+      updateState: store.updateState,
+      getConfig: () => config,
+      setConfig: (next) => { config = next; },
+      beforeSync: store.waitForUndo,
+    });
+
+    const undo = store.updateUndoable((s) => addMember(s, { householdId, name: 'Riya' }).state);
+    const syncing = engine.sync();
+    await vi.advanceTimersByTimeAsync(store.UNDO_MS - 1);
+    expect(fetchFn).not.toHaveBeenCalled();
+    store.updateState((s) => addMember(s, { householdId, name: 'Meera' }).state);
+    undo();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await syncing).toMatchObject({ ok: true });
+    const sent = JSON.parse(fetchFn.mock.calls[0]![1]!.body as string);
+    expect(sent.records.members.map((member: { name: string }) => member.name)).toEqual(['Meera']);
   });
 
   it('erases state', async () => {

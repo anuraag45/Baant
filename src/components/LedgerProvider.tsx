@@ -23,9 +23,8 @@ import {
   subscribe,
   updateState,
   updateUndoable,
+  UNDO_MS,
 } from '@/lib/ledger/store';
-
-export const UNDO_MS = 6000;
 
 type ToastState = { id: number; message: string; undo?: () => void; tone?: 'info' | 'error' };
 

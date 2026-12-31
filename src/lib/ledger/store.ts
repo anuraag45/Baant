@@ -8,6 +8,7 @@ import { emptyState, RECORD_KEYS, type LedgerState } from './model';
 
 export const STORAGE_KEY = 'baant:v1';
 export const UNREADABLE_KEY = `${STORAGE_KEY}:unreadable`;
+export const UNDO_MS = 6000;
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -15,6 +16,7 @@ const SERVER_STATE: LedgerState = emptyState();
 
 let snapshot: LedgerState | undefined;
 let saveFailed = false;
+let undoUntil = 0;
 const listeners = new Set<() => void>();
 
 function hasStorage(): boolean {
@@ -139,21 +141,55 @@ export function updateState(change: (state: LedgerState) => LedgerState): void {
   emit();
 }
 
-/**
- * Applies a change and returns a function that puts the previous state back.
- * Intended for the 6 second undo toast, so it restores the whole earlier state.
- */
+/** Wait before taking a sync snapshot so undoable records never reach other phones early. */
+export async function waitForUndo(): Promise<void> {
+  while (Date.now() < undoUntil) {
+    await new Promise((resolve) => setTimeout(resolve, undoUntil - Date.now()));
+  }
+}
+
+function undoRecords<T extends { id: string }>(before: T[], after: T[], current: T[]): T[] {
+  if (before === after) return current;
+  const previous = new Map(before.map((record) => [record.id, record]));
+  const changed = new Map(after.map((record) => [record.id, record]));
+  const restored = current.flatMap((record) => {
+    if (changed.get(record.id) !== record) return [record];
+    const original = previous.get(record.id);
+    return original ? [original] : [];
+  });
+  const currentIds = new Set(current.map((record) => record.id));
+  return restored.concat(before.filter((record) => !changed.has(record.id) && !currentIds.has(record.id)));
+}
+
+/** Reverts the batch without discarding changes that arrived while the toast was open. */
 export function updateUndoable(change: (state: LedgerState) => LedgerState): () => void {
   const before = getState();
-  updateState(change);
+  const after = change(before);
+  const deadline = Date.now() + UNDO_MS;
+  undoUntil = deadline;
+  updateState(() => after);
   return () => {
-    updateState(() => before);
+    if (Date.now() >= deadline) return;
+    updateState((current) =>
+      current === after
+        ? before
+        : {
+            ...current,
+            households: undoRecords(before.households, after.households, current.households),
+            members: undoRecords(before.members, after.members, current.members),
+            expenses: undoRecords(before.expenses, after.expenses, current.expenses),
+            settlements: undoRecords(before.settlements, after.settlements, current.settlements),
+            recurring: undoRecords(before.recurring, after.recurring, current.recurring),
+            deviceMemberId: current.deviceMemberId === after.deviceMemberId ? before.deviceMemberId : current.deviceMemberId,
+          },
+    );
   };
 }
 
 /** Replaces the state after validating it (used by JSON restore). Throws on bad data. */
 export function replaceState(value: unknown): void {
   const next = validateState(value);
+  undoUntil = 0;
   snapshot = next;
   persist(next);
   emit();
@@ -168,6 +204,7 @@ export function getUnreadableBackup(): string | null {
 }
 
 export function eraseState(): void {
+  undoUntil = 0;
   if (hasStorage()) {
     try {
       localStorage.removeItem(STORAGE_KEY);

@@ -1,5 +1,5 @@
 import { addConflicts } from './conflicts';
-import { getState, updateState } from './store';
+import { getState, updateState, waitForUndo } from './store';
 import { createSyncEngine, getSyncConfig, setSyncConfig, type SyncEngine } from './sync';
 
 /** The sync engine wired to this browser's store and localStorage. */
@@ -23,6 +23,7 @@ export function browserEngine(): SyncEngine {
     now: () => new Date().toISOString(),
     getState,
     updateState,
+    beforeSync: waitForUndo,
     getConfig: getSyncConfig,
     setConfig: setSyncConfig,
     deviceLabel: deviceLabel(),
